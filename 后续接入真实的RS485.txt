@@ -1,0 +1,6 @@
+后续接入真实 RS485
+主要修改 config.py。把 communication_mode 改为 "RTU"，填写实际 COM 口，按手册设置 baudrate、`bytesize`、`parity`、`stopbits`，再根据总线响应调整 timeout、`retries` 和 sampling_interval。在 MEASUREMENTS 中填写真实从站地址、功能码、零基起始地址、寄存器数量、类型、线序和换算参数。
+
+多通道 PT100 模块的探头各自保留 sensor_id，共享模块的 slave_id，分别填写 channel 和寄存器地址。README 提供了 11 个 PT100 共用一个从站的配置示例。
+
+剩余验证是实物 RS485 通信。 RTU 客户端已验证能按配置创建，串口和硬件通信需接入设备后实测。当前采集器支持 FC03 和 FC04。若真实门禁使用 FC01 或 FC02，需要扩展位读取和解析。

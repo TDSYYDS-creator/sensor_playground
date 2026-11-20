@@ -1,0 +1,151 @@
+"""One foreground owner starts and stops Python and Node; never opens serial by default."""
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from urllib.request import Request,urlopen
+from platform_config import ROOT,load_settings
+
+def resolve_node():
+    """Find Node from ordinary terminals as well as the development app's PATH."""
+    remembered=ROOT/"runtime"/"node_path.txt"
+    candidates=[os.environ.get("PLAYGROUND_NODE"),str(ROOT/".tools"/"node"/"node.exe"),shutil.which("node")]
+    if remembered.is_file():
+        candidates.append(remembered.read_text(encoding="utf-8").strip())
+    if os.name=="nt":
+        for folder in (os.environ.get("ProgramFiles"),os.environ.get("ProgramFiles(x86)")):
+            if folder:candidates.append(str(Path(folder)/"nodejs"/"node.exe"))
+        local=os.environ.get("LOCALAPPDATA")
+        if local:candidates.append(str(Path(local)/"Programs"/"nodejs"/"node.exe"))
+    flags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0
+    for candidate in dict.fromkeys(candidates):
+        if not candidate or not Path(candidate).is_file():continue
+        try:
+            result=subprocess.run([candidate,"--version"],capture_output=True,text=True,timeout=5,creationflags=flags)
+            if result.returncode or int(result.stdout.strip().lstrip("v").split(".")[0])<20:continue
+        except (OSError,ValueError,subprocess.TimeoutExpired):continue
+        remembered.parent.mkdir(parents=True,exist_ok=True)
+        remembered.write_text(str(Path(candidate).resolve()),encoding="utf-8")
+        return str(Path(candidate).resolve())
+    raise SystemExit("Node.js >=20 not found. Set PLAYGROUND_NODE to node.exe, or install Node.js >=20 and reopen PowerShell.")
+
+def acquire_launcher_lock(path):
+    """Let the OS release ownership on exit, including crashes and reboots.
+
+    Keep the file itself: deleting it after unlocking can race another launcher.
+    An old, empty lock file from earlier versions is safe to reuse.
+    """
+    lock=path.open("a+b")
+    try:
+        if os.name=="nt":
+            import msvcrt
+            # Windows may release a terminated process's file locks just after
+            # its process handle signals exit. Allow that short cleanup window.
+            for attempt in range(6):
+                try:
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+                    break
+                except OSError:
+                    if attempt==5:raise
+                    time.sleep(.1)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        raise SystemExit("The platform is already running. Use its existing window or stop.ps1 before starting again.") from None
+    try:
+        lock.seek(0)
+        lock.truncate()
+        lock.write((str(os.getpid())+"\n").encode("ascii"))
+        lock.flush()
+    except BaseException:
+        lock.close()
+        raise
+    return lock
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--config",default="settings.json")
+    p.add_argument("--duration",type=float,help="Optional bounded experiment duration in seconds")
+    args=p.parse_args()
+    cfg=load_settings(args.config)
+    user_store=ROOT/os.environ.get("PLAYGROUND_USER_STORE",cfg["web"].get("user_store","data/auth/users.json"))
+    user_store=user_store.resolve()
+    if not user_store.is_relative_to(ROOT):raise SystemExit("User database must remain inside project")
+    existing_admin=False
+    if user_store.is_file():
+        database=json.loads(user_store.read_text(encoding="utf-8"))
+        existing_admin=any(u.get("username","").lower()=="admin" for u in database.get("users",[]))
+    node=resolve_node()
+    runtime=ROOT/"runtime"; runtime.mkdir(exist_ok=True)
+    lock_path=runtime/"launcher.lock"
+    lock=acquire_launcher_lock(lock_path)
+    token=secrets.token_urlsafe(32)
+    password=os.environ.get("PLAYGROUND_WEB_PASSWORD") or secrets.token_urlsafe(18)
+    if not existing_admin and len(password)<16:
+        lock.close(); raise SystemExit("Login password must be at least 16 characters")
+    env=os.environ.copy(); env.update(PLAYGROUND_API_TOKEN=token,PLAYGROUND_WEB_PASSWORD=password,PLAYGROUND_CONFIG=args.config,PYTHONUNBUFFERED="1")
+    children=[]
+    session=runtime/"session.json"
+    try:
+        service=subprocess.Popen([sys.executable,str(ROOT/"platform_service.py"),"--config",args.config],cwd=ROOT,env=env)
+        children.append(service)
+        ready=False
+        for _ in range(100):
+            if service.poll() is not None: raise RuntimeError("Python service exited during startup")
+            try:
+                with urlopen(Request(f'http://{cfg["api"]["host"]}:{cfg["api"]["port"]}/status',headers={"Authorization":"Bearer "+token}),timeout=.3): ready=True
+                break
+            except OSError: time.sleep(.1)
+        if not ready: raise RuntimeError("Python service readiness timed out")
+        flags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0
+        web=subprocess.Popen([node,str(ROOT/"web"/"server.js")],cwd=ROOT,env=env,creationflags=flags)
+        children.append(web)
+        web_host_for_check="127.0.0.1" if cfg["web"]["host"] in ("0.0.0.0","::") else cfg["web"]["host"]
+        web_ready=False
+        for _ in range(150):
+            if web.poll() is not None:raise RuntimeError("Dashboard account initialization failed; existing user database was preserved")
+            try:
+                with urlopen(f'http://{web_host_for_check}:{cfg["web"]["port"]}/',timeout=.3):web_ready=True
+                break
+            except OSError:time.sleep(.1)
+        if not web_ready:raise RuntimeError("Dashboard readiness timed out")
+        session.write_text(json.dumps({"api_port":cfg["api"]["port"],"api_host":cfg["api"]["host"],"token":token,"launcher_pid":os.getpid()}),encoding="utf-8")
+        web_host=cfg["web"]["host"]
+        display_host="127.0.0.1" if web_host in ("0.0.0.0","::") else web_host
+        print(f'\nDashboard: http://{display_host}:{cfg["web"]["port"]}',flush=True)
+        if existing_admin:
+            print('Existing accounts and passwords retained. admin uses its saved password.',flush=True)
+        else:
+            print(f'Initial administrator: admin\nInitial administrator password: {password}',flush=True)
+        print('9 named members can sign in; initial passwords are repeated name initials.\nCtrl+C or stop.ps1 to stop the entire platform.\n',flush=True)
+        if web_host in ("0.0.0.0","::"):
+            print(f'LAN access enabled: use this computer\'s campus IPv4 address with port {cfg["web"]["port"]}.',flush=True)
+        start=time.monotonic()
+        while all(c.poll() is None for c in children):
+            if args.duration and time.monotonic()-start>=args.duration: break
+            time.sleep(.25)
+    except KeyboardInterrupt: pass
+    finally:
+        try:
+            request=Request(f'http://{cfg["api"]["host"]}:{cfg["api"]["port"]}/shutdown',data=b'{}',headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+            with urlopen(request,timeout=2): pass
+        except OSError: pass
+        for child in children:
+            try: child.wait(timeout=8 if child is children[0] else 1)
+            except subprocess.TimeoutExpired:
+                child.terminate()
+                try: child.wait(timeout=3)
+                except subprocess.TimeoutExpired: child.kill(); child.wait()
+        session.unlink(missing_ok=True)
+        lock.close()
+        print("Platform stopped.",flush=True)
+
+if __name__=="__main__": main()

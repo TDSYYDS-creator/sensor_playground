@@ -1,0 +1,17 @@
+{
+  "name": "V3.9 manual / 29 custom codes; standard >=V16.07, high-capture >=V17.04",
+  "manual_reviewed": true,
+  "manual_version": "V3.9",
+  "firmware_minimum": {"standard": "V16.07", "high_capture": "V17.04"},
+  "verified_for_hardware": false,
+  "control_mode": 115,
+  "power_restore": 67,
+  "rotation_enable": 179,
+  "timer_registers": [68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99],
+  "cool_on": 185,
+  "heat_on": 186,
+  "off": 187,
+  "custom_registers": [4352,4353,4354,4355,4356,4357,4358,4359,4360,4361,4362,4363,4364,4365,4366,4367,4368,4369,4370,4371,4372,4373,4374,4375,4376,4377,4378,4379,4380],
+  "trigger_value": 1,
+  "notes": "Manually reviewed supplied V3.9 PDF pp16,23-25,27-31. Timers 0x44-0x63 all zero disable both channels' schedules; 0xB3=0 disables rotation. FC06 value 1 is shown for learning, not explicitly exemplified for transmission; emission value remains a simulation convention pending vendor/on-device confirmation. Appendix p30 decimal legacy end 214 conflicts with p25 end207 and hex0xCF; use p25. No 60-code addresses. Hardware approval remains false."
+}

@@ -1,0 +1,29 @@
+# Python virtual environments
+.venv/
+venv/
+
+# Development tools
+.tools/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Runtime data
+runtime/
+logs/
+launcher.lock
+
+# Authentication and secrets
+data/auth/
+.env
+.env.*
+!.env.example
+
+# Experiment outputs
+outputs/
+
+# Temporary files
+tmp/

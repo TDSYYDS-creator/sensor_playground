@@ -1,0 +1,14 @@
+{
+  "sensor_mode": "simulation",
+  "ac_mode": "simulation",
+  "hardware": {"enabled": false, "protocol_confirmed": false, "operator_authorized": false, "timers_disabled_confirmed": false},
+  "sensors": {"host": "127.0.0.1", "port": 1502},
+  "ac": {"host": "127.0.0.1", "port": 1503, "slave_id": 1, "serial_port": "COM4", "baudrate": 4800, "bytesize": 8, "parity": "N", "stopbits": 1, "timeout": 0.5, "firmware": "firmware/known29.json"},
+  "actions": {"temperatures": [20,21,22,23,24,25,26,27,28], "fans": ["Low","Medium","High"], "theoretical_min": 16, "theoretical_max": 30},
+  "sampling_interval": 5,
+  "control_interval": 300,
+  "simulation": {"seed": 42, "tick": 0.2, "speed": 1, "outdoor_temperature": 33, "initial_temperature": 28, "server_powers": [1800,1800,1800], "cooling_capacity": 10000, "air_capacity": 180000, "wall_capacity": 2400000},
+  "safety": {"min_temperature": 20, "max_temperature": 28, "min_action_interval": 3, "min_on_off_interval": 120, "high_temperature": 35, "stale_seconds": 20, "policy_timeout": 2, "fallback": {"T_set": 20, "fan_level": "High", "ac_on": true, "ac_mode": "cool"}},
+  "api": {"host": "127.0.0.1", "port": 8765},
+  "web": {"host": "0.0.0.0", "port": 3000, "trusted_proxy_origins": ["https://sslvpn.xjtu.edu.cn"], "trusted_proxy_script_hashes": ["sha256-ST6uhpLPP87h1pkff2TPiGcvYnaD/s4ZGtaoSd9ZbLA=", "sha256-ve3j5a5jrDysR2ip1jU6MqbvvdyO1pBwsyNdM3dOqvc="]}
+}
