@@ -15,6 +15,9 @@ from urllib.parse import urlparse, parse_qs
 from pymodbus.server import ModbusTcpServer
 import config
 from ac_driver import ACDriver
+from ac_control.web_control import WebACControl
+from rs485_bus import SharedBus
+from fan_speed.sensor import FanSpeedSensor
 from ac_simulator import build_ac_context
 from action_mapping import ActionMapping
 from action_logger import ActionLogger
@@ -30,7 +33,7 @@ from safety_manager import SafetyManager
 from sensor_simulator import build_context, update_registers
 from signal_generator import SignalGenerator
 
-CSV_FILES=set(MEASUREMENT_FILES.values())|{"readings.csv","actions.csv","control_events.csv","aligned_dataset.csv"}
+CSV_FILES=set(MEASUREMENT_FILES.values())|{"fan_speed_raw.csv","readings.csv","actions.csv","control_events.csv","aligned_dataset.csv"}
 
 class Runtime:
     def __init__(self,cfg):
@@ -49,6 +52,13 @@ class Runtime:
         self.logger=ActionLogger(self.storage.run_dir,"simulated" if self.environment else "hardware")
         self.safety=SafetyManager(cfg["safety"],self.mapping)
         self.policies=PolicyManager(self.mapping,self.safety,self.logger)
+        self.bus=SharedBus(cfg["cx_ir001"]) if cfg.get("fan_speed",{}).get("enabled") else None
+        self.wind=FanSpeedSensor(self.bus,cfg["fan_speed"],self.storage.run_dir) if self.bus else None
+        if self.bus:
+            self.cx=WebACControl(cfg["cx_ir001"],cfg["safety"],self.logger,
+                                 factory=lambda port,baud,address,timeout: self.bus.device(address))
+        else:
+            self.cx=WebACControl(cfg.get("cx_ir001", {}), cfg["safety"], self.logger)
         self.driver=ACDriver(cfg,self.mapping)
         self.control=ControlManager(self.driver,self.safety,self.policies,self.logger,self.environment)
         (self.storage.run_dir/"settings_snapshot.json").write_text(json.dumps(cfg,indent=2),encoding="utf-8")
@@ -99,7 +109,8 @@ class Runtime:
     def control_loop(self):
         while not self.stop.wait(0.2):
             with self.state_lock: history=list(self.history)
-            self.control.tick(self.observation(),history,self.cfg["control_interval"])
+            if not self.cx.cfg.get("enabled"):
+                self.control.tick(self.observation(),history,self.cfg["control_interval"])
 
     def align(self):
         with self.align_lock:
@@ -127,6 +138,9 @@ class Runtime:
             return {"observation":obs,"points":points,"history":list(self.history)[-300:],"run":self.storage.run_dir.name,
                     "control":{"policy":self.policies.selected,"version":self.policies.version,"parameters":self.policies.parameters,"automatic":self.control.automatic,"manual_override":self.control.manual_override,"action":asdict(self.control.current) if self.control.current else None,"uncertain":self.control.uncertain,"last_record":self.control.last_record},
                     "intervals":{"sampling_interval":self.cfg["sampling_interval"],"control_interval":self.cfg["control_interval"]},
+                    "cx_ir001":self.cx.status(),
+                    "sensor_mode":self.cfg["sensor_mode"],
+                    "fan_speed":self.wind.status() if self.wind else {"enabled":False},
                     "actions":{"temperatures":self.mapping.temperatures,"fans":self.mapping.fans},"worker_errors":self.worker_errors}
 
     def file_path(self,name,run=None):
@@ -139,9 +153,14 @@ class Runtime:
 
     def post(self,path,data):
         c=self.control
+        if path=="/ac/manual":
+            return self.cx.execute(data)
         if path=="/manual":
+            if self.cx.cfg.get("enabled"): raise ValueError("请使用真实空调手动控制面板")
             return c.manual(data["action"],self.observation())
         if path=="/control":
+            if self.cx.cfg.get("enabled") and data.get("automatic"):
+                raise ValueError("CX-IR001 当前为手动接入，尚未启用自动控制")
             c.select(data["policy"],data.get("parameters"),data.get("automatic",False))
             return {"policy":self.policies.selected,"version":self.policies.version}
         if path=="/intervals":
@@ -252,6 +271,7 @@ async def serve(cfg):
         api=ThreadingHTTPServer((cfg["api"]["host"],cfg["api"]["port"]),handler_for(runtime,token))
         api.daemon_threads=True
         targets=[("sampling",runtime.sample_loop),("control",runtime.control_loop),("alignment",runtime.align_loop),("api",api.serve_forever)]
+        if runtime.wind: targets.append(("fan_speed",lambda: runtime.wind.run(runtime.stop)))
         for name,target in targets:
             t=threading.Thread(target=runtime.worker,args=(name,target),name=name,daemon=True)
             threads.append(t); t.start()
@@ -268,6 +288,8 @@ async def serve(cfg):
         runtime.stop.set()
         if api: await asyncio.to_thread(api.shutdown); api.server_close()
         for t in threads: await asyncio.to_thread(t.join,3)
+        runtime.cx.close()
+        if runtime.bus: runtime.bus.close()
         runtime.driver.close()
         runtime.align()
         runtime.logger.event("runtime_stopped")

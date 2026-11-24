@@ -103,6 +103,9 @@ async function main() {
     check('Authenticated status forwarded',(await request(prefix+'api/status')).status===200);
     check('Missing CSRF remains rejected',(await request(prefix+'api/align',{data:{}})).status===403);
     check('Valid CSRF forwarded through proxy',(await request(prefix+'api/align',{data:{},csrf:auth.csrf})).status===200);
+    check('CX manual route requires login',(await request(prefix+'api/ac/manual',{data:{command:'fan',value:'5'},sendCookie:false})).status===401);
+    check('CX manual route requires CSRF',(await request(prefix+'api/ac/manual',{data:{command:'fan',value:'5'}})).status===403);
+    check('CX manual command forwarded with authenticated CSRF',(await request(prefix+'api/ac/manual',{data:{command:'fan',value:'5'},csrf:auth.csrf})).status===200);
     const downloadUrl=new URL(appUrl('api/download?file=actions.csv',page));
     const download=await request(downloadUrl.pathname+downloadUrl.search);
     check('CSV download retains VPN prefix',download.status===200&&(await download.text()).startsWith('action_id,'));

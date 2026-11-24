@@ -16,12 +16,16 @@ function draw(canvas,rows,key,timeKey='timestamp'){
  for(let i=0;i<5;i++){const v=min+(max-min)*i/4,y=Y(v);c.strokeStyle='#2a3b48';c.beginPath();c.moveTo(45,y);c.lineTo(w-15,y);c.stroke();c.fillText(v.toFixed(1),2,y+4);}c.strokeStyle='#6ae5c1';c.lineWidth=2;c.beginPath();let pen=false;
  for(const r of rows){if(r[key]===null||r[key]===''||!Number.isFinite(Number(r[key]))){pen=false;continue;}const x=X(new Date(r[timeKey]).getTime()),y=Y(Number(r[key]));if(pen)c.lineTo(x,y);else c.moveTo(x,y);pen=true;}c.stroke();if(rows.length===1){c.beginPath();c.arc(X(start),Y(vals[0]),3,0,Math.PI*2);c.fillStyle='#6ae5c1';c.fill();}c.fillStyle='#91a5b6';c.fillText(new Date(start).toLocaleTimeString(),48,h-8);c.fillText(new Date(end).toLocaleTimeString(),w-90,h-8);
 }
-function renderStatus(s){state=s;const o=s.observation,c=s.control;const m=[['室内温度',o.air_temperature,'°C'],['室内湿度',o.humidity,'%RH'],['墙体温度',o.wall_temperature,'°C'],['服务器风速',o.server_velocity,'m/s'],['空调送风温度',o.supply_temperature,'°C'],['空调送风速度',o.supply_velocity,'m/s'],['空调功率',o.ac_power,'W'],['服务器总功率',o.server_powers.every(v=>v!==null)?o.server_powers.reduce((a,b)=>a+b,0):null,'W'],...o.server_powers.map((p,i)=>[`服务器 ${i+1}`,p,'W']),['门状态',o.door_open===null?null:o.door_open,'0关 / 1开']];
+function renderStatus(s){state=s;
+ if(!$('windReading')){const panel=document.createElement('div');panel.id='windReading';panel.className='panel';$('metrics').before(panel);}
+ const w=s.fan_speed||{};$('windReading').hidden=!w.enabled;
+ if(w.enabled)$('windReading').textContent=`真实风速传感器 · 地址 ${w.address} · ${w.quality} | ${w.quality==='ok'?Number(w.value).toFixed(1)+' m/s':(w.quality==='raw_unverified'?'原始值 '+(w.raw??'—')+'（协议待确认）':'暂无有效风速')} | ${w.timestamp||'尚未采集'} ${w.error||''}`;
+const o=s.observation,c=s.control;const m=[['室内温度',o.air_temperature,'°C'],['室内湿度',o.humidity,'%RH'],['墙体温度',o.wall_temperature,'°C'],['服务器风速',o.server_velocity,'m/s'],['空调送风温度',o.supply_temperature,'°C'],['空调送风速度',o.supply_velocity,'m/s'],['空调功率',o.ac_power,'W'],['服务器总功率',o.server_powers.every(v=>v!==null)?o.server_powers.reduce((a,b)=>a+b,0):null,'W'],...o.server_powers.map((p,i)=>[`服务器 ${i+1}`,p,'W']),['门状态',o.door_open===null?null:o.door_open,'0关 / 1开']];
  $('metrics').innerHTML=m.map(([label,v,unit])=>`<article class="metric"><p>${label}</p><strong>${number(v,unit==='W'||label==='门状态'?0:1)}</strong><small>${unit}</small></article>`).join('');
  $('connection').textContent=Object.keys(s.worker_errors).length?'部分模块故障':o.healthy?'● 观测正常 · simulated':'● 观测缺失 / 保护中';$('connection').className='status'+(o.healthy?'':' error');$('clock').textContent=new Date(o.timestamp).toLocaleString();$('runLabel').textContent='实验 '+s.run;
  $('deviceRows').innerHTML=s.points.map(p=>`<tr><td>${esc(p.sensor_id)} / ${p.slave_id}</td><td>${esc(p.measurement)}</td><td>${esc(p.location)}</td><td>${number(p.value,2)} ${esc(p.unit)}</td><td class="${p.quality==='ok'?'ok':'bad'}">${esc(p.quality)}</td><td>${new Date(p.read_at).toLocaleTimeString()}</td></tr>`).join('');
  if(!$('setpoint').options.length){options('setpoint',s.actions.temperatures,24);options('fan',s.actions.fans,'Medium');$('samplingInterval').value=s.intervals.sampling_interval;$('controlInterval').value=s.intervals.control_interval;}
- const record=c.last_record||{};const info={'当前策略':c.policy,'策略版本':c.version,'自动调度':c.automatic?'运行':'停用','手动接管':c.manual_override?'是':'否','保持动作':JSON.stringify(c.action),'Modbus 通信':record.communication_success===true?'已应答':record.execution_status==='held'?'保持上次指令':record.execution_status||'尚无指令','执行确认':c.uncertain?'状态不确定':record.execution_status||'尚无确认','最后操作来源':record.control_source||'—'};$('controlStatus').innerHTML=Object.entries(info).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');draw($('liveChart'),s.history,$('chartMetric').value);
+ const record=c.last_record||{};const info={'当前策略':c.policy,'策略版本':c.version,'自动调度':c.automatic?'运行':'停用','手动接管':c.manual_override?'是':'否','保持动作':JSON.stringify(c.action),'Modbus 通信':record.communication_success===true?'已应答':record.execution_status==='held'?'保持上次指令':record.execution_status||'尚无指令','执行确认':c.uncertain?'状态不确定':record.execution_status||'尚无确认','最后操作来源':record.control_source||'—'};$('controlStatus').innerHTML=Object.entries(info).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');draw($('liveChart'),s.history,$('chartMetric').value);renderCx(s);
 }
 async function refreshPolicies(){catalog=await api('/policies');const policies=catalog.policies;options('controlPolicy',policies.map(p=>({value:p.name,label:p.name+(p.deployed?'':' · 未部署'),disabled:!p.deployed})));options('editPolicy',policies.map(p=>p.name));$('policyCatalog').innerHTML=policies.map(p=>`<span>${esc(p.name)} · ${p.deployed?'可用':'未部署'}</span>`).join('');refreshVersions();}
 function refreshVersions(){const p=catalog?.policies.find(p=>p.name===$('editPolicy').value);options('versionSelect',(p?.versions||[]).map(v=>({value:v.version,label:`${v.created_at} · ${v.version.slice(0,8)} · ${v.validation_cases.length} 工况通过`})));$('confirmDeploy').checked=false;}
@@ -76,3 +80,31 @@ setInterval(()=>{if(csrf&&!$('shell').hidden)poll();},2000);
 $('loginSubmit').disabled=false;
 $('loginScriptStatus').hidden=true;
 start().catch(error=>{if(error.status!==401)$('loginError').textContent=error.message;});
+
+// CX-IR001: explicit button clicks only; polling never touches the serial port.
+let cxBusy=false;
+function renderCx(s){
+ const cx=s.cx_ir001||{},enabled=cx.enabled===true;
+ $('cxControl').hidden=!enabled;$('manualForm').hidden=enabled;
+ for(const el of $('controlForm').querySelectorAll('input,select,textarea,button'))el.disabled=enabled;
+ if(!enabled)return;
+ $('controlStatus').textContent='真实空调：仅手动按钮控制。自动策略未接入；设备回包不是空调实际状态反馈。';
+ $('cxTarget').textContent=`真实空调：${cx.port} / ${cx.baudrate} / 地址 ${cx.address} · 仅手动控制`;
+ if(!$('cxTemp').options.length)options('cxTemp',cx.temperatures||s.actions.temperatures,24);
+ if(cx.last_command&&!cxBusy)showCxResult(cx.last_command);
+}
+function showCxResult(r){
+ $('cxResult').textContent=(r.communication_success?'控制器已应答；请观察空调实际效果':'执行状态不确定：'+(r.error||'未收到有效应答'))+`\n命令：${r.command} = ${r.value}\nTX: ${r.tx}\nRX: ${r.rx}`;
+}
+for(const button of document.querySelectorAll('[data-cx]'))button.onclick=guarded(async()=>{
+ if(cxBusy)return;
+ const command=button.dataset.cx;
+ const ids={temp:'cxTemp',fan:'cxFan',mode:'cxMode',light:'cxLight'};
+ let value=command==='power'?button.dataset.value:$(ids[command]).value;
+ if(command==='temp')value=Number(value);
+ cxBusy=true;for(const b of document.querySelectorAll('[data-cx]'))b.disabled=true;
+ $('cxResult').textContent='正在发送，请勿重复操作…';
+ try{const r=await api('/ac/manual',{command,value});showCxResult(r);notice(r.communication_success?'控制器已应答，请观察实际效果':r.error||'执行状态不确定',!r.communication_success);}
+ catch(e){$('cxResult').textContent='请求未完成：'+e.message+'；若已发送，请先检查空调状态，不要立即重试。';throw e;}
+ finally{cxBusy=false;for(const b of document.querySelectorAll('[data-cx]'))b.disabled=false;}
+});

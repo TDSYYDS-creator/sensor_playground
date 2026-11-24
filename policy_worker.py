@@ -25,7 +25,7 @@ def validate(source):
     if len(tree.body)!=1 or not isinstance(tree.body[0],ast.FunctionDef):
         raise ValueError("Expected exactly def decide(context):")
     f = tree.body[0]
-    if f.name!="decide" or f.decorator_list or f.returns or f.type_params or len(f.args.args)!=1 or f.args.args[0].arg!="context" or f.args.args[0].annotation or f.args.defaults or f.args.vararg or f.args.kwarg or f.args.kwonlyargs or f.args.posonlyargs:
+    if f.name!="decide" or f.decorator_list or f.returns or getattr(f, "type_params", []) or len(f.args.args)!=1 or f.args.args[0].arg!="context" or f.args.args[0].annotation or f.args.defaults or f.args.vararg or f.args.kwarg or f.args.kwonlyargs or f.args.posonlyargs:
         raise ValueError("Interface must be def decide(context):")
     for n in nodes:
         if isinstance(n,ast.Name) and n.id.startswith("_"):

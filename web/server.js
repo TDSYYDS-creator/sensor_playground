@@ -18,10 +18,10 @@ const assets={'/':['index.html','text/html; charset=utf-8'],'/bootstrap.js':['bo
 const trustedProxyOrigins=new Set(cfg.web.trusted_proxy_origins||[]);
 for(const origin of trustedProxyOrigins){const parsed=new URL(origin);if(parsed.protocol!=='https:'||parsed.origin!==origin)throw new Error('Trusted proxy origins require an exact HTTPS origin');}
 const getRoutes=new Set(['/status','/policies','/policies/source','/runs','/history','/download']);
-const postRoutes=new Set(['/manual','/control','/intervals','/policies/save','/policies/deploy','/policies/deactivate','/align','/disturbances']);
+const postRoutes=new Set(['/ac/manual','/manual','/control','/intervals','/policies/save','/policies/deploy','/policies/deactivate','/align','/disturbances']);
 const csp=contentSecurityPolicy(cfg.web);
 function equal(a,b){const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&crypto.timingSafeEqual(x,y);}
-function reply(res,status,body,type='application/json',extra={}){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':csp,...extra});res.end(Buffer.isBuffer(body)||typeof body==='string'?body:JSON.stringify(body));}
+function reply(res,status,body,type='application/json',extra={}){res.writeHead(status,{'X-Playground-Instance':process.env.PLAYGROUND_INSTANCE_ID||'','Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':csp,...extra});res.end(Buffer.isBuffer(body)||typeof body==='string'?body:JSON.stringify(body));}
 async function body(req){let size=0,parts=[];for await(const part of req){size+=part.length;if(size>100000)throw new AuthError('请求内容过大');parts.push(part);}let data;try{data=JSON.parse(Buffer.concat(parts).toString('utf8')||'{}');}catch{throw new AuthError('请求必须是有效JSON');}if(!data||typeof data!=='object'||Array.isArray(data))throw new AuthError('请求必须是JSON对象');return data;}
 async function forward(route,method='GET',data,actor){return fetch(`http://${cfg.api.host}:${cfg.api.port}${route}`,{method,headers:{Authorization:`Bearer ${apiToken}`,'Content-Type':'application/json',...(actor?{'X-Playground-Actor':encodeURIComponent(actor.username),'X-Playground-Role':actor.role}:{})},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(15000)});}
 async function audit(event,actor,target=''){

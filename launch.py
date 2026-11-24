@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -70,6 +71,15 @@ def acquire_launcher_lock(path):
         raise
     return lock
 
+def check_web_port(host, port):
+    """Fail before startup instead of accepting a response from an old dashboard."""
+    family=socket.AF_INET6 if ':' in host else socket.AF_INET
+    with socket.socket(family,socket.SOCK_STREAM) as probe:
+        if os.name=='nt': probe.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        try: probe.bind((host,port))
+        except OSError as exc:
+            raise RuntimeError(f'Dashboard port {host}:{port} is unavailable. Stop the previous platform or change web.port. ({exc})') from exc
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--config",default="settings.json")
@@ -91,10 +101,14 @@ def main():
     password=os.environ.get("PLAYGROUND_WEB_PASSWORD") or secrets.token_urlsafe(18)
     if not existing_admin and len(password)<16:
         lock.close(); raise SystemExit("Login password must be at least 16 characters")
-    env=os.environ.copy(); env.update(PLAYGROUND_API_TOKEN=token,PLAYGROUND_WEB_PASSWORD=password,PLAYGROUND_CONFIG=args.config,PYTHONUNBUFFERED="1")
+    instance=secrets.token_hex(12)  # Public process identity, separate from authentication secrets.
+    env=os.environ.copy(); env.update(PLAYGROUND_API_TOKEN=token,PLAYGROUND_WEB_PASSWORD=password,PLAYGROUND_CONFIG=args.config,PLAYGROUND_INSTANCE_ID=instance,PYTHONUNBUFFERED="1")
     children=[]
     session=runtime/"session.json"
+    web_log=None
+    web_log_path=ROOT/'logs'/'dashboard.log'
     try:
+        check_web_port(cfg['web']['host'],cfg['web']['port'])
         service=subprocess.Popen([sys.executable,str(ROOT/"platform_service.py"),"--config",args.config],cwd=ROOT,env=env)
         children.append(service)
         ready=False
@@ -106,15 +120,19 @@ def main():
             except OSError: time.sleep(.1)
         if not ready: raise RuntimeError("Python service readiness timed out")
         flags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0
-        web=subprocess.Popen([node,str(ROOT/"web"/"server.js")],cwd=ROOT,env=env,creationflags=flags)
+        web_log_path.parent.mkdir(exist_ok=True)
+        web_log=web_log_path.open('wb')
+        web=subprocess.Popen([node,str(ROOT/"web"/"server.js")],cwd=ROOT,env=env,creationflags=flags,stdout=web_log,stderr=subprocess.STDOUT)
         children.append(web)
         web_host_for_check="127.0.0.1" if cfg["web"]["host"] in ("0.0.0.0","::") else cfg["web"]["host"]
         web_ready=False
         for _ in range(150):
-            if web.poll() is not None:raise RuntimeError("Dashboard account initialization failed; existing user database was preserved")
+            if web.poll() is not None:raise RuntimeError(f"Dashboard exited with code {web.returncode}; see {web_log_path}")
             try:
-                with urlopen(f'http://{web_host_for_check}:{cfg["web"]["port"]}/',timeout=.3):web_ready=True
-                break
+                with urlopen(f'http://{web_host_for_check}:{cfg["web"]["port"]}/',timeout=.3) as response:
+                    web_ready=response.headers.get('X-Playground-Instance')==instance
+                if web_ready: break
+                time.sleep(.1)
             except OSError:time.sleep(.1)
         if not web_ready:raise RuntimeError("Dashboard readiness timed out")
         session.write_text(json.dumps({"api_port":cfg["api"]["port"],"api_host":cfg["api"]["host"],"token":token,"launcher_pid":os.getpid()}),encoding="utf-8")
@@ -132,12 +150,16 @@ def main():
         while all(c.poll() is None for c in children):
             if args.duration and time.monotonic()-start>=args.duration: break
             time.sleep(.25)
+        for name,child in [('Python service',service),('Dashboard',web)]:
+            if child.poll() is not None and child.returncode != 0:
+                raise RuntimeError(f'{name} exited with code {child.returncode}; see {web_log_path if name=="Dashboard" else ROOT/"logs"/"platform.log"}')
     except KeyboardInterrupt: pass
     finally:
-        try:
-            request=Request(f'http://{cfg["api"]["host"]}:{cfg["api"]["port"]}/shutdown',data=b'{}',headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
-            with urlopen(request,timeout=2): pass
-        except OSError: pass
+        if children:
+            try:
+                request=Request(f'http://{cfg["api"]["host"]}:{cfg["api"]["port"]}/shutdown',data=b'{}',headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+                with urlopen(request,timeout=2): pass
+            except OSError: pass
         for child in children:
             try: child.wait(timeout=8 if child is children[0] else 1)
             except subprocess.TimeoutExpired:
@@ -145,6 +167,7 @@ def main():
                 try: child.wait(timeout=3)
                 except subprocess.TimeoutExpired: child.kill(); child.wait()
         session.unlink(missing_ok=True)
+        if web_log is not None: web_log.close()
         lock.close()
         print("Platform stopped.",flush=True)
 
