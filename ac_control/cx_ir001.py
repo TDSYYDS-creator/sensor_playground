@@ -1,5 +1,7 @@
 """CX-IR001 最小串口接口。安装依赖：python -m pip install pyserial"""
 import argparse
+import json
+from pathlib import Path
 import struct
 import time
 
@@ -52,11 +54,23 @@ def crc16(data):
     return crc.to_bytes(2, "little")
 
 
+def configured_port():
+    """Resolve relative to this module, never the caller's working directory."""
+    path = Path(__file__).resolve().parents[1] / "settings.json"
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    port = cfg.get("cx_ir001", {}).get("port")
+    if not isinstance(port, str) or not port.strip():
+        raise ValueError("请在 settings.json 的 cx_ir001.port 设置串口")
+    return port.strip()
+
+
 class Controller:
     """单个串口顺序调用；不要从多个线程同时操作。"""
 
-    def __init__(self, port="COM7", baudrate=9600, address=2, timeout=1.0):
+    def __init__(self, port=None, baudrate=9600, address=2, timeout=1.0):
         import serial
+        if port is None:
+            port = configured_port()
         if not 1 <= address <= 255:
             raise ValueError("设备地址应为 1~255，使用原软件显示的地址")
         if timeout <= 0 or baudrate <= 0:
@@ -173,7 +187,7 @@ class Controller:
 
 def main():
     parser = argparse.ArgumentParser(description="CX-IR001 串口读取/控制")
-    parser.add_argument("--port", default="COM7", help="串口，默认 COM7")
+    parser.add_argument("--port", default=None, help="串口，默认读取 settings.json 的 cx_ir001.port")
     parser.add_argument("--baud", type=int, default=9600, help="波特率，默认 9600")
     parser.add_argument("--addr", type=int, default=2, help="设备地址，默认 2")
     parser.add_argument("action", choices=["status", "on", "off", "temp", "fan", "mode", "light", "ir", "set", "limits"])

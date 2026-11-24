@@ -16,7 +16,7 @@ class WebACControl:
 
     def status(self):
         with self.lock:
-            return {"enabled": self.cfg.get("enabled") is True, "port": self.cfg.get("port", "COM7"),
+            return {"enabled": self.cfg.get("enabled") is True, "port": self.cfg.get("port"),
                     "baudrate": self.cfg.get("baudrate", 9600), "address": self.cfg.get("address", 2),
                     "temperatures": list(range(max(16, int(self.safety["min_temperature"])), min(30, int(self.safety["max_temperature"])) + 1)),
                     "last_command": self.last, "automatic_supported": False}
@@ -51,7 +51,7 @@ class WebACControl:
                       "tx": "", "rx": ""}
             try:
                 if self.device is None:
-                    self.device = self.factory(self.cfg.get("port", "COM7"), self.cfg.get("baudrate", 9600),
+                    self.device = self.factory(self.cfg["port"], self.cfg.get("baudrate", 9600),
                                                self.cfg.get("address", 2), timeout=self.cfg.get("timeout", 1))
                 self.last_sent = now
                 if command == "power":
