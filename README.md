@@ -82,6 +82,7 @@ sensor_platform/
 cd "C:\Users\YYDSTDS\Desktop\GPE\服务器传感系统搭建\sensor_playground"
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 powershell -ExecutionPolicy Bypass -File .\start.ps1
+tailscale funnel 
 ```
 
 无现成环境时也可使用 Conda：
@@ -92,6 +93,7 @@ conda activate sensor_playground
 python -m pip install -r requirements.txt
 python launch.py
 ```
+
 
 访问 [Web Dashboard](http://127.0.0.1:3000)。现支持9位成员独立账号和原 `admin`；成员均可控制空调和部署策略，详见 `docs/USER_ACCOUNTS.md`。首次启动建立缺失账号，已有密码持久保留；用户可凭用户名及当前密码自愿改密，不强制更改。Node后端仅使用内置模块，无需npm install。`PLAYGROUND_WEB_PASSWORD`只在首次建立admin时指定初始密码（至少16位），不会覆盖已有管理员密码；首次管理员密码在终端显示。启动后浏览器可关闭，采集和控制继续运行。
 
