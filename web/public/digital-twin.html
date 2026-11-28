@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>Data Center LAB · 三维重建</title>
+<style>body{margin:0;background:#18212b;color:#edf4fa;font:15px system-ui}header{position:absolute;z-index:1;padding:20px;max-width:380px;background:#18212bd9}a{color:#8ad8ff}canvas{display:block}button{padding:8px;margin:4px}</style>
+<header><a href="./">返回监控平台</a><h2>Data Center LAB · Phase I</h2><p>1.52 × 3.93 × 2.50 m · 米制模型</p><p>左键旋转 / 右键平移 / 滚轮缩放</p><button id="shell">显示/隐藏围护</button><p id="status">加载三维模型…</p><small>框架厚度、空调纵向位置等为暂定值；测量基准解释见 blender/config/scene.json。</small></header>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as T from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+const scene=new T.Scene();scene.background=new T.Color('#18212b');
+const camera=new T.PerspectiveCamera(42,innerWidth/innerHeight,.01,100);camera.position.set(5,4,5);
+const renderer=new T.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));document.body.append(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement);controls.target.set(.76,1.25,-1.965);controls.update();
+scene.add(new T.HemisphereLight(0xffffff,0x667788,3));const light=new T.DirectionalLight(0xffffff,3);light.position.set(3,5,2);scene.add(light);
+let model;const status=document.querySelector('#status');
+new GLTFLoader().load('./models/data_center_lab.glb',g=>{model=g.scene;scene.add(model);status.textContent='模型已加载；点击设备查看名称。'},undefined,e=>{status.textContent='加载失败，请检查模型文件和网络连接。';console.error(e)});
+document.querySelector('#shell').onclick=()=>{const b=model?.getObjectByName('Building');if(b)b.visible=!b.visible};
+const ray=new T.Raycaster();renderer.domElement.addEventListener('click',e=>{if(!model)return;ray.setFromCamera(new T.Vector2(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2),camera);const hits=ray.intersectObject(model);if(hits.length)status.textContent=hits[0].object.name});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera)});
+</script></html>

@@ -15,6 +15,7 @@ const userRelative=path.relative(root,userFile);
 if(userRelative.startsWith('..')||path.isAbsolute(userRelative))throw new Error('User database must remain inside project');
 const users=new UserStore(userFile),limiter=new AuthLimiter(),sessions=new Map();
 const assets={'/':['index.html','text/html; charset=utf-8'],'/bootstrap.js':['bootstrap.js','application/javascript; charset=utf-8'],'/app.js':['app.js','application/javascript; charset=utf-8'],'/urls.js':['urls.js','application/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8']};
+Object.assign(assets, {'/digital-twin.css':['digital-twin.css','text/css; charset=utf-8'],'/digital-twin.bundle.js':['digital-twin.bundle.js','application/javascript; charset=utf-8'],'/models/data_center_lab.glb':['models/data_center_lab.glb','model/gltf-binary']});
 const trustedProxyOrigins=new Set(cfg.web.trusted_proxy_origins||[]);
 for(const origin of trustedProxyOrigins){const parsed=new URL(origin);if(parsed.protocol!=='https:'||parsed.origin!==origin)throw new Error('Trusted proxy origins require an exact HTTPS origin');}
 const getRoutes=new Set(['/status','/policies','/policies/source','/runs','/history','/download']);

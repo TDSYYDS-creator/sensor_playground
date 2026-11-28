@@ -68,7 +68,7 @@ async function main() {
     proxy=http.createServer((req,res)=>{
       if(!req.url.startsWith(prefix)) {res.writeHead(404);res.end('Outside application prefix');return;}
       const upstream=http.request({hostname:'127.0.0.1',port,path:'/'+req.url.slice(prefix.length),method:req.method,headers:{...req.headers,host:`127.0.0.1:${port}`}},r=>{res.writeHead(r.statusCode,r.headers);r.pipe(res);});
-      upstream.on('error',()=>{res.writeHead(502);res.end();});req.pipe(upstream);
+      upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});req.pipe(upstream);
     });
     const proxyPort=await listen(proxy);
     let cookie='';
@@ -83,7 +83,7 @@ async function main() {
     check('Root and VPN API URLs resolve correctly',appUrl('api/login','http://127.0.0.1:3000/')==='http://127.0.0.1:3000/api/login'&&appUrl('api/login',page)===origin+prefix+'api/login');
     const landing=await request(prefix+'?');const html=await landing.text();
     check('Login page survives reverse-proxy prefix',landing.status===200&&html.includes('loginSubmit'));
-    for(const asset of ['style.css','bootstrap.js','urls.js','app.js']) {
+    for(const asset of ['style.css','bootstrap.js','urls.js','app.js','digital-twin.css','digital-twin.bundle.js','models/data_center_lab.glb']) {
       const resource=new URL('./'+asset,page).pathname;
       const r=await request(resource);
       check(asset+' loads under VPN prefix',r.status===200);

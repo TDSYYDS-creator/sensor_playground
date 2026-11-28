@@ -1,0 +1,18 @@
+{
+  "server_dimensions_m": [
+    0.48,
+    0.75,
+    0.15
+  ],
+  "server_bottom_m": 0.66,
+  "ac_dimensions_m": [
+    0.805,
+    0.28,
+    0.3
+  ],
+  "note": "Original equipment retained hidden. Building temporarily hidden in viewport only.",
+  "server_height_status": "provisional visual adjustment",
+  "rear_exhaust": "4 fans, diameter 0.065 m in lower 0.075 m zone",
+  "rear_upper": "4 provisional SSD bays in upper 0.075 m zone",
+  "mounting": "Existing front strips retained; paired rear vertical strips and ears added"
+}

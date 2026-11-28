@@ -1,0 +1,10 @@
+{
+  "units": "meters",
+  "room": {"width": 1.52, "length": 3.93, "height": 2.5, "glass_width": 0.81, "glass_height": 2.35, "frame_depth": 0.06, "glass_thickness": 0.012},
+  "door": {"width": 0.95, "height": 2.44, "left": 0.43, "bottom": 0.03},
+  "rack": {"width": 0.6, "depth": 0.95, "height": 2.05, "wheel_height": 0.08, "door_clearance": 1.43, "right_clearance": 0.615},
+  "server": {"width": 0.48, "depth": 0.75, "height": 0.075, "bottom": 0.66},
+  "ac": {"length": 0.805, "depth": 0.28, "height": 0.3, "bottom": 2.11, "center_y": 1.85},
+  "provisional": ["frame_depth", "glass_thickness", "door.left", "door.bottom", "server.width", "server.depth", "ac.center_y"],
+  "interpretations": {"rack.height": "2.05 m includes 0.08 m wheels", "rack.door_clearance": "entrance plane to front of rack; 143 assumed cm", "rack.right_clearance": "right wall seen from rack rear, hence engineering left wall", "ac.bottom": "2.11 m interpreted as casing bottom", "door.height": "2.44 m interpreted as leaf outer height", "glass_width": "four equal 0.81 m clear panes per long wall; remaining width allocated to frames"}
+}
