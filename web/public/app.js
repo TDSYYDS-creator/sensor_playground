@@ -185,6 +185,15 @@ async function renderLiveChart(s) {
 
 function renderStatus(s) {
   state = s;
+  // 缓存最近一次状态，解决模型晚于状态数据加载的问题。
+  window.twinTelemetry = {
+    data: s,
+    receivedAt: Date.now(),
+  };
+
+  // 通知三维标签更新，不增加新的接口轮询。
+  window.dispatchEvent(new Event('twin:telemetry'));
+  
   if (!$('windReading')) {
     const panel = document.createElement('div');
     panel.id = 'windReading';

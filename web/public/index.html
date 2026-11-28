@@ -135,7 +135,22 @@
                 </button>
                 <p id="twinDetails" class="muted"></p>
                 <p id="twinSelection">点击模型中的设备</p>
-                <p class="muted">三维结构展示；实时读数见下方仪表盘。</p>
+                <hr>
+
+                <strong>测点读数</strong>
+                <label for="twinReadingMode">显示方式</label>
+                <select id="twinReadingMode">
+                  <option value="all">全部开启</option>
+                  <option value="none">全部关闭</option>
+                  <option value="selected" selected>点击查看</option>
+                </select>
+
+                <label for="twinReadingType">数值类型</label>
+                <select id="twinReadingType">
+                  <option value="all">全部类型</option>
+                  <option value="temperature">温度</option>
+                  <option value="velocity">风速</option>
+                </select>
               </div>
             </div>
             <p id="twinStatus" class="twin-status" role="status">等待三维视图初始化…</p>
