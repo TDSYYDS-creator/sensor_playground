@@ -88,8 +88,56 @@
           </div>
 
           <section class="twin-panel" aria-label="机房三维视图">
-            <div class="twin-toolbar"><h3>3D 数字孪生</h3><div class="twin-actions"><button type="button" data-twin-view="overview">全景</button><button type="button" data-twin-view="front">入口视角</button><button type="button" data-twin-view="rear">背面</button><button type="button" data-twin-view="top">俯视</button></div></div>
-            <div class="twin-body"><div id="twinViewport" class="twin-viewport"></div><div class="twin-sidebar"><strong>场景显示</strong><label><input type="checkbox" data-twin-layer="Building" checked>玻璃围护与地面</label><label><input type="checkbox" data-twin-layer="Equipment" checked>设备</label><hr><strong>选中对象</strong><select id="twinDevice" disabled aria-label="&#36873;&#25321;&#35774;&#22791;"><option value="">&#36873;&#25321;&#35774;&#22791;</option></select><button id="twinFocus" type="button" disabled>&#32858;&#28966;&#35774;&#22791;</button><p id="twinDetails" class="muted"></p><p id="twinSelection">点击模型中的设备</p><p class="muted">三维结构展示；实时读数见下方仪表盘。</p></div></div>
+            <div class="twin-toolbar">
+              <h3>3D 数字孪生</h3>
+              <div class="twin-actions">
+                <button type="button" data-twin-view="overview">
+                  全景
+                </button>
+                <button type="button" data-twin-view="front">
+                  入口视角
+                </button>
+                <button type="button" data-twin-view="rear">
+                  背面
+                </button>
+                <button type="button" data-twin-view="top">
+                  俯视
+                </button>
+              </div>
+            </div>
+            <div class="twin-body">
+              <div id="twinViewport" class="twin-viewport">
+
+              </div>
+              <div class="twin-sidebar">
+                <strong>
+                  场景显示
+                </strong>
+                <label>
+                  <input type="checkbox" data-twin-layer="Building" checked>
+                  玻璃围护与地面
+                </label>
+                <label>
+                  <input type="checkbox" data-twin-layer="Equipment" checked>
+                  设备
+                </label>
+                <hr>
+                <strong>
+                  选中对象
+                </strong>
+                <select id="twinDevice" disabled aria-label="&#36873;&#25321;&#35774;&#22791;">
+                  <option value="">
+                    &#36873;&#25321;&#35774;&#22791;
+                  </option>
+                </select>
+                <button id="twinFocus" type="button" disabled>
+                  &#32858;&#28966;&#35774;&#22791;
+                </button>
+                <p id="twinDetails" class="muted"></p>
+                <p id="twinSelection">点击模型中的设备</p>
+                <p class="muted">三维结构展示；实时读数见下方仪表盘。</p>
+              </div>
+            </div>
             <p id="twinStatus" class="twin-status" role="status">等待三维视图初始化…</p>
 
           </section>
