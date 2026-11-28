@@ -1,7 +1,7 @@
 """Explicit manual CX-IR001 commands; one lazy serial owner, no startup writes."""
 import threading
 import time
-from ac_control.cx_ir001 import Controller, fan_key, mode_key, light_value
+from sensor_platform.ac_control.cx_ir001 import Controller, fan_key, mode_key, light_value
 
 
 class WebACControl:
@@ -13,6 +13,7 @@ class WebACControl:
         self.last_sent = None
         self.last_power = None
         self.last_switch = None
+        self.last_temperature = None  # 最近一次控制器收到的目标温度
 
     def status(self):
         with self.lock:
@@ -41,6 +42,8 @@ class WebACControl:
         methods = {"power": "set_power", "temp": "set_temperature", "fan": "set_fan",
                    "mode": "set_mode", "light": "set_light"}
         with self.lock:
+            if command == "fan" and self.last_temperature is None:
+                raise ValueError("请先设置一次温度，再调整风速，以便自动恢复原温度")
             now = time.monotonic()
             if self.last_sent is not None and now-self.last_sent < self.safety["min_action_interval"]:
                 raise ValueError("操作太快，请稍后再试")
@@ -49,6 +52,9 @@ class WebACControl:
             result = {"command": command, "value": value, "communication_success": False,
                       "execution_verified": False, "execution_status": "uncertain", "target": "hardware",
                       "tx": "", "rx": ""}
+            result["steps"] = []
+            if command == "fan":
+                result["restore_temperature"] = self.last_temperature
             try:
                 if self.device is None:
                     self.device = self.factory(self.cfg["port"], self.cfg.get("baudrate", 9600),
@@ -57,8 +63,37 @@ class WebACControl:
                 if command == "power":
                     if value != self.last_power: self.last_switch = now
                     self.last_power = value
-                getattr(self.device, methods[command])(value)
-                result.update(communication_success=True, execution_status="acknowledged")
+                # getattr(self.device, methods[command])(value)
+                # result.update(communication_success=True, execution_status="acknowledged")
+                # 控制信号发送
+                def send_step(step_command, step_value):
+                    step = {
+                        "command": step_command,
+                        "value": step_value,
+                        "communication_success": False,
+                    }
+                    result["steps"].append(step)
+                    try:
+                        getattr(self.device, methods[step_command])(step_value)
+                        step["communication_success"] = True
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        step["error"] = str(exc)
+                        raise
+                    finally:
+                        step["tx"] = self.device.last_tx.hex(" ").upper()
+                        step["rx"] = self.device.last_rx.hex(" ").upper()
+                        self.last_sent = time.monotonic()
+                
+                send_step(command, value)
+                
+                if command == "temp":
+                    self.last_temperature = value
+                elif command == "fan":
+                    # 给空调留出处理风速信号的时间
+                    time.sleep(0.5)
+                    send_step("temp", self.last_temperature)
+                result.update(communication_success = True, execution_status = "acknowledge",)
+                
             except (OSError, ValueError, RuntimeError) as exc:
                 result["error"] = str(exc)
             finally:
@@ -70,6 +105,7 @@ class WebACControl:
             self.last = result
             self.logger.event("cx_ir001_manual", **result)
             return result
+        
 
     def close(self):
         with self.lock:

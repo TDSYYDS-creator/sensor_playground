@@ -1,7 +1,7 @@
 """Virtual RS-KTC device: FC03 reads and FC06 IR trigger writes."""
 from pymodbus.constants import ExcCodes
 from pymodbus.datastore import ModbusDeviceContext, ModbusServerContext, ModbusSparseDataBlock
-from action_mapping import Action
+from sensor_platform.action_mapping import Action
 
 class ACDeviceContext(ModbusDeviceContext):
     def __init__(self, mapping, environment):

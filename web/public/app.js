@@ -1,110 +1,775 @@
 // Sangfor WebVPN rewrites property access using legacy octal literals; this classic script is non-strict.
-const $=id=>document.getElementById(id);
-let csrf='',state=null,catalog=null,historyRows=[],noticeTimer,currentUser=null;
-const titles={monitor:'实时监测',hvac:'空调控制',policy:'策略管理',data:'数据与动作'};
-function esc(x){return String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function notice(message,error=false){$('notice').hidden=false;$('notice').textContent=message;$('notice').className=error?'error':'';clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').hidden=true,9000);}
-async function api(route,data){const r=await fetch(window.playgroundAppUrl('api'+route),{method:data===undefined?'GET':'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(20000)});if(!(r.headers.get('Content-Type')||'').includes('application/json'))throw Error('登录或数据请求未返回有效响应，请确认学校VPN仍已登录，再刷新页面。');const result=await r.json();if(!r.ok){if(r.status===401&&!['/login','/change-password','/users/reset-password'].includes(route))resetSessionView();const error=Error(result.error||'请求失败');error.status=r.status;throw error;}return result;}
-function resetSessionView(){csrf='';currentUser=null;$('login').hidden=false;$('shell').hidden=true;$('userAdminButton').hidden=true;$('currentUserLabel').textContent='';}
-function guarded(fn){return async event=>{event?.preventDefault();try{await fn(event);}catch(e){notice(e.message,true);}};}
-function number(x,digits=1){return x===null||x===undefined?'—':Number(x).toFixed(digits);}
-function options(id,values,current){const el=$(id),old=String(current??el.value);el.innerHTML=values.map(v=>typeof v==='object'?`<option value="${esc(v.value)}" ${v.disabled?'disabled':''}>${esc(v.label)}</option>`:`<option>${esc(v)}</option>`).join('');if([...el.options].some(o=>o.value===old))el.value=old;}
-function draw(canvas,rows,key,timeKey='timestamp'){
- const rect=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1,w=Math.max(280,rect.width),h=260;canvas.width=w*dpr;canvas.height=h*dpr;const c=canvas.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,w,h);
- const valid=rows.filter(r=>r[key]!==null&&r[key]!==''&&Number.isFinite(Number(r[key])));c.font='11px Segoe UI';c.fillStyle='#91a5b6';if(!valid.length){c.fillText('等待有效观测数据…',30,100);return;}
- const vals=valid.map(r=>Number(r[key])),min=Math.min(...vals)-.5,max=Math.max(...vals)+.5;const times=rows.map(r=>new Date(r[timeKey]).getTime()),start=Math.min(...times),end=Math.max(...times);const X=t=>48+(t-start)/Math.max(1,end-start)*(w-70),Y=v=>h-35-(v-min)/(max-min)*(h-65);
- for(let i=0;i<5;i++){const v=min+(max-min)*i/4,y=Y(v);c.strokeStyle='#2a3b48';c.beginPath();c.moveTo(45,y);c.lineTo(w-15,y);c.stroke();c.fillText(v.toFixed(1),2,y+4);}c.strokeStyle='#6ae5c1';c.lineWidth=2;c.beginPath();let pen=false;
- for(const r of rows){if(r[key]===null||r[key]===''||!Number.isFinite(Number(r[key]))){pen=false;continue;}const x=X(new Date(r[timeKey]).getTime()),y=Y(Number(r[key]));if(pen)c.lineTo(x,y);else c.moveTo(x,y);pen=true;}c.stroke();if(rows.length===1){c.beginPath();c.arc(X(start),Y(vals[0]),3,0,Math.PI*2);c.fillStyle='#6ae5c1';c.fill();}c.fillStyle='#91a5b6';c.fillText(new Date(start).toLocaleTimeString(),48,h-8);c.fillText(new Date(end).toLocaleTimeString(),w-90,h-8);
-}
-function renderStatus(s){state=s;
- if(!$('windReading')){const panel=document.createElement('div');panel.id='windReading';panel.className='panel';$('metrics').before(panel);}
- const w=s.fan_speed||{};$('windReading').hidden=!w.enabled;
- if(w.enabled)$('windReading').textContent=`真实风速传感器 · 地址 ${w.address} · ${w.quality} | ${w.quality==='ok'?Number(w.value).toFixed(1)+' m/s':(w.quality==='raw_unverified'?'原始值 '+(w.raw??'—')+'（协议待确认）':'暂无有效风速')} | ${w.timestamp||'尚未采集'} ${w.error||''}`;
-const o=s.observation,c=s.control;const m=[['室内温度',o.air_temperature,'°C'],['室内湿度',o.humidity,'%RH'],['墙体温度',o.wall_temperature,'°C'],['服务器风速',o.server_velocity,'m/s'],['空调送风温度',o.supply_temperature,'°C'],['空调送风速度',o.supply_velocity,'m/s'],['空调功率',o.ac_power,'W'],['服务器总功率',o.server_powers.every(v=>v!==null)?o.server_powers.reduce((a,b)=>a+b,0):null,'W'],...o.server_powers.map((p,i)=>[`服务器 ${i+1}`,p,'W']),['门状态',o.door_open===null?null:o.door_open,'0关 / 1开']];
- $('metrics').innerHTML=m.map(([label,v,unit])=>`<article class="metric"><p>${label}</p><strong>${number(v,unit==='W'||label==='门状态'?0:1)}</strong><small>${unit}</small></article>`).join('');
- $('connection').textContent=Object.keys(s.worker_errors).length?'部分模块故障':o.healthy?'● 观测正常 · simulated':'● 观测缺失 / 保护中';$('connection').className='status'+(o.healthy?'':' error');$('clock').textContent=new Date(o.timestamp).toLocaleString();$('runLabel').textContent='实验 '+s.run;
- $('deviceRows').innerHTML=s.points.map(p=>`<tr><td>${esc(p.sensor_id)} / ${p.slave_id}</td><td>${esc(p.measurement)}</td><td>${esc(p.location)}</td><td>${number(p.value,2)} ${esc(p.unit)}</td><td class="${p.quality==='ok'?'ok':'bad'}">${esc(p.quality)}</td><td>${new Date(p.read_at).toLocaleTimeString()}</td></tr>`).join('');
- if(!$('setpoint').options.length){options('setpoint',s.actions.temperatures,24);options('fan',s.actions.fans,'Medium');$('samplingInterval').value=s.intervals.sampling_interval;$('controlInterval').value=s.intervals.control_interval;}
- const record=c.last_record||{};const info={'当前策略':c.policy,'策略版本':c.version,'自动调度':c.automatic?'运行':'停用','手动接管':c.manual_override?'是':'否','保持动作':JSON.stringify(c.action),'Modbus 通信':record.communication_success===true?'已应答':record.execution_status==='held'?'保持上次指令':record.execution_status||'尚无指令','执行确认':c.uncertain?'状态不确定':record.execution_status||'尚无确认','最后操作来源':record.control_source||'—'};$('controlStatus').innerHTML=Object.entries(info).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');draw($('liveChart'),s.history,$('chartMetric').value);renderCx(s);
-}
-async function refreshPolicies(){catalog=await api('/policies');const policies=catalog.policies;options('controlPolicy',policies.map(p=>({value:p.name,label:p.name+(p.deployed?'':' · 未部署'),disabled:!p.deployed})));options('editPolicy',policies.map(p=>p.name));$('policyCatalog').innerHTML=policies.map(p=>`<span>${esc(p.name)} · ${p.deployed?'可用':'未部署'}</span>`).join('');refreshVersions();}
-function refreshVersions(){const p=catalog?.policies.find(p=>p.name===$('editPolicy').value);options('versionSelect',(p?.versions||[]).map(v=>({value:v.version,label:`${v.created_at} · ${v.version.slice(0,8)} · ${v.validation_cases.length} 工况通过`})));$('confirmDeploy').checked=false;}
-async function refreshRuns(){const r=await api('/runs');options('runSelect',r.runs,state?.run);}
-async function start(){const session=await api('/session');csrf=session.csrf;currentUser=session;$('currentUserLabel').textContent=session.username+' · '+(session.role==='admin'?'管理员':'成员 · 可控制和部署');$('userAdminButton').hidden=session.role!=='admin';$('login').hidden=true;$('shell').hidden=false;await poll();await refreshPolicies();await refreshRuns();$('policyCode').value=catalog.template;}
-async function poll(){try{renderStatus(await api('/status'));$('connection').removeAttribute('title');}catch(e){$('connection').textContent=e.status===502?'数据服务未连接':e.status===401?'请重新登录':'网页连接中断';$('connection').title=e.message;$('connection').className='status error';}}
-$('loginForm').addEventListener('submit',async e=>{e.preventDefault();try{const r=await api('/login',{username:$('username').value,password:$('password').value});csrf=r.csrf;$('password').value='';await start();}catch(err){$('loginError').textContent=err.message;}});
-$('logout').onclick=guarded(async()=>{await api('/logout',{});resetSessionView();});
+const $ = id => document.getElementById(id);
+let csrf = '',
+  state = null,
+  catalog = null,
+  historyRows = [],
+  noticeTimer,
+  currentUser = null;
+const titles = {
+  monitor: '实时监测',
+  hvac: '空调控制',
+  policy: '策略管理',
+  data: '数据与动作'
+};
 
-function openPasswordDialog(){const form=$('passwordForm');form.reset();$('passwordMessage').textContent='';$('passwordUsername').value=currentUser?currentUser.username:$('username').value;$('passwordUsername').readOnly=Boolean(currentUser);$('passwordDialog').showModal();}
-$('changePasswordFromLogin').onclick=openPasswordDialog;
-$('changePasswordFromShell').onclick=openPasswordDialog;
-$('passwordCancel').onclick=()=>$('passwordDialog').close();
-$('passwordDialog').addEventListener('close',()=>{$('passwordForm').reset();$('passwordMessage').textContent='';});
-$('passwordForm').onsubmit=async event=>{
- event.preventDefault();$('passwordSave').disabled=true;$('passwordMessage').textContent='正在保存…';
- try{const result=await api('/change-password',{username:$('passwordUsername').value,current_password:$('currentPassword').value,new_password:$('newPassword').value,confirm_password:$('confirmNewPassword').value});$('passwordDialog').close();resetSessionView();$('username').value=result.username;$('password').value='';$('loginError').textContent='密码已更新，请使用新密码登录。';}
- catch(error){$('passwordMessage').textContent=error.message;}
- finally{$('passwordSave').disabled=false;}
+function esc(x) {
+  return String(x ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[c]);
+}
+
+function notice(message, error = false) {
+  $('notice').hidden = false;
+  $('notice').textContent = message;
+  $('notice').className = error ? 'error' : '';
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => $('notice').hidden = true, 9000);
+}
+
+async function api(route, data) {
+  const r = await fetch(window.playgroundAppUrl('api' + route), {
+    method: data === undefined ? 'GET' : 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': csrf
+    },
+    body: data === undefined ? undefined : JSON.stringify(data),
+    signal: AbortSignal.timeout(20000)
+  });
+  if (!(r.headers.get('Content-Type') || '').includes('application/json')) throw Error('登录或数据请求未返回有效响应，请确认学校VPN仍已登录，再刷新页面。');
+  const result = await r.json();
+  if (!r.ok) {
+    if (r.status === 401 && !['/login', '/change-password', '/users/reset-password'].includes(route)) resetSessionView();
+    const error = Error(result.error || '请求失败');
+    error.status = r.status;
+    throw error;
+  }
+  return result;
+}
+
+function resetSessionView() {
+  csrf = '';
+  currentUser = null;
+  $('login').hidden = false;
+  $('shell').hidden = true;
+  $('userAdminButton').hidden = true;
+  $('currentUserLabel').textContent = '';
+}
+
+function guarded(fn) {
+  return async event => {
+    event?.preventDefault();
+    try {
+      await fn(event);
+    } catch (e) {
+      notice(e.message, true);
+    }
+  };
+}
+
+function number(x, digits = 1) {
+  return x === null || x === undefined ? '—' : Number(x).toFixed(digits);
+}
+
+function options(id, values, current) {
+  const el = $(id),
+    old = String(current ?? el.value);
+  el.innerHTML = values.map(v => typeof v === 'object' ? `<option value="${esc(v.value)}" ${v.disabled ? 'disabled' : ''}>${esc(v.label)}</option>` : `<option>${esc(v)}</option>`).join('');
+  if ([...el.options].some(o => o.value === old)) el.value = old;
+}
+
+function draw(canvas, rows, key, timeKey = 'timestamp') {
+  const rect = canvas.getBoundingClientRect(),
+    dpr = window.devicePixelRatio || 1,
+    w = Math.max(280, rect.width),
+    h = 260;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const c = canvas.getContext('2d');
+  c.scale(dpr, dpr);
+  c.clearRect(0, 0, w, h);
+  const valid = rows.filter(r => r[key] !== null && r[key] !== '' && Number.isFinite(Number(r[key])));
+  c.font = '11px Segoe UI';
+  c.fillStyle = '#91a5b6';
+  if (!valid.length) {
+    c.fillText('等待有效观测数据…', 30, 100);
+    return;
+  }
+  const vals = valid.map(r => Number(r[key])),
+    min = Math.min(...vals) - .5,
+    max = Math.max(...vals) + .5;
+  const times = rows.map(r => new Date(r[timeKey]).getTime()),
+    start = Math.min(...times),
+    end = Math.max(...times);
+  const X = t => 48 + (t - start) / Math.max(1, end - start) * (w - 70),
+    Y = v => h - 35 - (v - min) / (max - min) * (h - 65);
+  for (let i = 0; i < 5; i++) {
+    const v = min + (max - min) * i / 4,
+      y = Y(v);
+    c.strokeStyle = '#2a3b48';
+    c.beginPath();
+    c.moveTo(45, y);
+    c.lineTo(w - 15, y);
+    c.stroke();
+    c.fillText(v.toFixed(1), 2, y + 4);
+  }
+  c.strokeStyle = '#6ae5c1';
+  c.lineWidth = 2;
+  c.beginPath();
+  let pen = false;
+  for (const r of rows) {
+    if (r[key] === null || r[key] === '' || !Number.isFinite(Number(r[key]))) {
+      pen = false;
+      continue;
+    }
+    const x = X(new Date(r[timeKey]).getTime()),
+      y = Y(Number(r[key]));
+    if (pen) c.lineTo(x, y);else c.moveTo(x, y);
+    pen = true;
+  }
+  c.stroke();
+  if (rows.length === 1) {
+    c.beginPath();
+    c.arc(X(start), Y(vals[0]), 3, 0, Math.PI * 2);
+    c.fillStyle = '#6ae5c1';
+    c.fill();
+  }
+  c.fillStyle = '#91a5b6';
+  c.fillText(new Date(start).toLocaleTimeString(), 48, h - 8);
+  c.fillText(new Date(end).toLocaleTimeString(), w - 90, h - 8);
+}
+
+let liveChartRequest = 0;
+
+async function renderLiveChart(s) {
+  const request = ++liveChartRequest;
+  const metric = $('chartMetric').value;
+  const canvas = $('liveChart');
+  canvas.removeAttribute('title');
+
+  if (metric !== 'supply_velocity') {
+    draw(canvas, s.history, metric);
+    return;
+  }
+
+  try {
+    const query = new URLSearchParams({
+      file: 'fan_speed_raw.csv',
+      run: s.run,
+      limit: '300'
+    });
+    const result = await api('/history?' + query);
+    if (request !== liveChartRequest) return;
+
+    const rows = result.rows.map(row => ({
+      timestamp: row.timestamp,
+      value: row.quality === 'ok' && row.value != null &&
+        String(row.value).trim() !== '' && Number.isFinite(Number(row.value))
+        ? Number(row.value)
+        : 0
+    })).filter(row => Number.isFinite(new Date(row.timestamp).getTime()));
+
+    draw(canvas, rows, 'value');
+  } catch (error) {
+    if (request !== liveChartRequest) return;
+    draw(canvas, [], 'value');
+    canvas.title = '真实风速历史读取失败：' + error.message;
+  }
+}
+
+function renderStatus(s) {
+  state = s;
+  if (!$('windReading')) {
+    const panel = document.createElement('div');
+    panel.id = 'windReading';
+    panel.className = 'panel';
+    $('metrics').before(panel);
+  }
+  // 风速数值显示
+  const w = s.fan_speed || {};
+  // $('windReading').hidden = !w.enabled;
+  // if (w.enabled) $('windReading').textContent = `真实风速传感器 · 地址 ${w.address} · ${w.quality} | ${w.quality === 'ok' ? Number(w.value).toFixed(1) + ' m/s' : w.quality === 'raw_unverified' ? '原始值 ' + (w.raw ?? '—') + '（协议待确认）' : '暂无有效风速'} | ${w.timestamp || '尚未采集'} ${w.error || ''}`;
+  $('windReading').hidden = true;
+
+  if (w.enabled) {
+    const hasReading =
+      w.quality === 'ok' || w.quality === 'raw_unverified';
+
+    let reading = '暂无有效风速';
+
+    if (w.quality === 'ok') {
+      reading = Number(w.value).toFixed(1) + ' m/s';
+    } else if (w.quality === 'raw_unverified') {
+      reading = '原始值 ' + (w.raw ?? '—') + '（协议待确认）';
+    }
+
+    // 只有采集到数据且时间有效时，才显示北京时间。
+    let timeText = '';
+
+    if (hasReading && w.timestamp) {
+      const date = new Date(w.timestamp);
+
+      if (!Number.isNaN(date.getTime())) {
+        timeText = ' | ' + date.toLocaleString('zh-CN', {
+          timeZone: 'Asia/Shanghai',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hourCycle: 'h23',
+        }) + ' 北京时间';
+      }
+    }
+
+    const errorText = w.error ? ' | ' + w.error : '';
+
+    // $('windReading').textContent =
+    //   `风速: ` +
+    //   ` | ${reading}${timeText}${errorText}`;
+  }
+  
+  
+  /* ========================================================
+   * 数据设置
+   * ======================================================== */
+  
+  const o = s.observation,
+    c = s.control;
+
+  
+  // 按传感器编号、测量类型和通道读取有效数值。
+  function pointValue(sensorId, measurement, channel = 1) {
+    if (!sensorId) return null;
+
+    const column = channel === 1
+      ? sensorId
+      : `${sensorId}_CH${channel}`;
+
+    const point = s.points.find(p =>
+      p.sensor_id === sensorId &&
+      p.measurement === measurement &&
+      p.column === column
+    );
+
+    return point?.quality === 'ok' &&
+      point.value != null &&
+      Number.isFinite(Number(point.value))
+        ? Number(point.value)
+        : null;
+  }
+
+  // 将 null 替换为实际传感器编号，例如 'Sensor_22'。
+  // 这里暂不猜测设备的进风口、出风口对应关系。
+  const serverPoints = {
+    inletVelocity: [null, null],
+    inletTemperature: [null, null],
+    outletVelocity: [null, null, null, null],
+    outletTemperature: [null, null, null, null],
+    power4: null
+  };
+
+  // 保留已有3路电源，增加第4路。
+  const serverPowers = [
+    ...o.server_powers.slice(0, 3),
+    pointValue(serverPoints.power4, 'power')
+  ];
+  
+  const m = 
+  [
+    ['室内温度', o.air_temperature, '°C'], 
+    ['室内湿度', o.humidity, '%RH'], 
+    ['墙体温度', o.wall_temperature, '°C'], 
+    // ['服务器风速', o.server_velocity, 'm/s'], 
+    ...serverPoints.inletVelocity.map((id, i) => [
+      `服务器进风口风速 ${i + 1}`,
+      pointValue(id, 'velocity'),
+      'm/s'
+    ]),
+
+    ...serverPoints.inletTemperature.map((id, i) => [
+      `服务器进风口温度 ${i + 1}`,
+      pointValue(id, 'temperature'),
+      '°C'
+    ]),
+
+    ...serverPoints.outletVelocity.map((id, i) => [
+      `服务器出风口风速 ${i + 1}`,
+      pointValue(id, 'velocity'),
+      'm/s'
+    ]),
+
+    ...serverPoints.outletTemperature.map((id, i) => [
+      `服务器出风口温度 ${i + 1}`,
+      pointValue(id, 'temperature'),
+      '°C'
+    ]),
+
+    ['空调送风温度', o.supply_temperature, '°C'], 
+    // ['空调送风速度', o.supply_velocity, 'm/s'], 
+    [
+      '空调送风速度',
+      w.quality === 'ok' && w.value != null && Number.isFinite(Number(w.value))
+        ? Number(w.value)
+        : null,
+      'm/s'
+    ],
+    ['空调功率', o.ac_power, 'W'], 
+    // ['服务器总功率', o.server_powers.every(v => v !== null) ? o.server_powers.reduce((a, b) => a + b, 0) : null, 'W'], 
+    [
+      '服务器总功率',
+      serverPowers.every(v => v != null && Number.isFinite(Number(v)))
+        ? serverPowers.reduce((sum, value) => sum + Number(value), 0)
+        : null,
+      'W'
+    ],
+
+    ...serverPowers.map((power, i) => [
+      `服务器电源 ${i + 1}`,
+      power,
+      'W'
+    ]),
+
+    // ...o.server_powers.map((p, i) => [`服务器电源 ${i + 1}`, p, 'W']), 
+    ['门状态', o.door_open === null ? null : o.door_open, '0关 / 1开']
+  ];
+  $('metrics').innerHTML = m.map(([label, v, unit]) => `<article class="metric"><p>${label}</p><strong>${number(v, unit === 'W' || label === '门状态' ? 0 : 1)}</strong><small>${unit}</small></article>`).join('');
+  $('connection').textContent = Object.keys(s.worker_errors).length ? '部分模块故障' : o.healthy ? '● 观测正常 · simulated' : '● 观测缺失 / 保护中';
+  $('connection').className = 'status' + (o.healthy ? '' : ' error');
+  $('clock').textContent = new Date(o.timestamp).toLocaleString();
+  $('runLabel').textContent = '实验 ' + s.run;
+  $('deviceRows').innerHTML = s.points.map(p => `<tr><td>${esc(p.sensor_id)} / ${p.slave_id}</td><td>${esc(p.measurement)}</td><td>${esc(p.location)}</td><td>${number(p.value, 2)} ${esc(p.unit)}</td><td class="${p.quality === 'ok' ? 'ok' : 'bad'}">${esc(p.quality)}</td><td>${new Date(p.read_at).toLocaleTimeString()}</td></tr>`).join('');
+  if (!$('setpoint').options.length) {
+    options('setpoint', s.actions.temperatures, 24);
+    options('fan', s.actions.fans, 'Medium');
+    $('samplingInterval').value = s.intervals.sampling_interval;
+    $('controlInterval').value = s.intervals.control_interval;
+  }
+  const record = c.last_record || {};
+  const info = {
+    '当前策略': c.policy,
+    '策略版本': c.version,
+    '自动调度': c.automatic ? '运行' : '停用',
+    '手动接管': c.manual_override ? '是' : '否',
+    '保持动作': JSON.stringify(c.action),
+    'Modbus 通信': record.communication_success === true ? '已应答' : record.execution_status === 'held' ? '保持上次指令' : record.execution_status || '尚无指令',
+    '执行确认': c.uncertain ? '状态不确定' : record.execution_status || '尚无确认',
+    '最后操作来源': record.control_source || '—'
+  };
+  $('controlStatus').innerHTML = Object.entries(info).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  renderLiveChart(s);
+  renderCx(s);
+}
+
+async function refreshPolicies() {
+  catalog = await api('/policies');
+  const policies = catalog.policies;
+  options('controlPolicy', policies.map(p => ({
+    value: p.name,
+    label: p.name + (p.deployed ? '' : ' · 未部署'),
+    disabled: !p.deployed
+  })));
+  options('editPolicy', policies.map(p => p.name));
+  $('policyCatalog').innerHTML = policies.map(p => `<span>${esc(p.name)} · ${p.deployed ? '可用' : '未部署'}</span>`).join('');
+  refreshVersions();
+}
+
+function refreshVersions() {
+  const p = catalog?.policies.find(p => p.name === $('editPolicy').value);
+  options('versionSelect', (p?.versions || []).map(v => ({
+    value: v.version,
+    label: `${v.created_at} · ${v.version.slice(0, 8)} · ${v.validation_cases.length} 工况通过`
+  })));
+  $('confirmDeploy').checked = false;
+}
+
+async function refreshRuns() {
+  const r = await api('/runs');
+  options('runSelect', r.runs, state?.run);
+}
+
+async function start() {
+  const session = await api('/session');
+  csrf = session.csrf;
+  currentUser = session;
+  $('currentUserLabel').textContent = session.username + ' · ' + (session.role === 'admin' ? '管理员' : '成员 · 可控制和部署');
+  $('userAdminButton').hidden = session.role !== 'admin';
+  $('login').hidden = true;
+  $('shell').hidden = false;
+  await poll();
+  await refreshPolicies();
+  await refreshRuns();
+  $('policyCode').value = catalog.template;
+}
+
+async function poll() {
+  try {
+    renderStatus(await api('/status'));
+    $('connection').removeAttribute('title');
+  } catch (e) {
+    $('connection').textContent = e.status === 502 ? '数据服务未连接' : e.status === 401 ? '请重新登录' : '网页连接中断';
+    $('connection').title = e.message;
+    $('connection').className = 'status error';
+  }
+}
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    const r = await api('/login', {
+      username: $('username').value,
+      password: $('password').value
+    });
+    csrf = r.csrf;
+    $('password').value = '';
+    await start();
+  } catch (err) {
+    $('loginError').textContent = err.message;
+  }
+});
+
+$('logout').onclick = guarded(async () => {
+  await api('/logout', {});
+  resetSessionView();
+});
+
+function openPasswordDialog() {
+  const form = $('passwordForm');
+  form.reset();
+  $('passwordMessage').textContent = '';
+  $('passwordUsername').value = currentUser ? currentUser.username : $('username').value;
+  $('passwordUsername').readOnly = Boolean(currentUser);
+  $('passwordDialog').showModal();
+}
+
+$('changePasswordFromLogin').onclick = openPasswordDialog;
+
+$('changePasswordFromShell').onclick = openPasswordDialog;
+
+$('passwordCancel').onclick = () => $('passwordDialog').close();
+
+$('passwordDialog').addEventListener('close', () => {
+  $('passwordForm').reset();
+  $('passwordMessage').textContent = '';
+});
+
+$('passwordForm').onsubmit = async event => {
+  event.preventDefault();
+  $('passwordSave').disabled = true;
+  $('passwordMessage').textContent = '正在保存…';
+  try {
+    const result = await api('/change-password', {
+      username: $('passwordUsername').value,
+      current_password: $('currentPassword').value,
+      new_password: $('newPassword').value,
+      confirm_password: $('confirmNewPassword').value
+    });
+    $('passwordDialog').close();
+    resetSessionView();
+    $('username').value = result.username;
+    $('password').value = '';
+    $('loginError').textContent = '密码已更新，请使用新密码登录。';
+  } catch (error) {
+    $('passwordMessage').textContent = error.message;
+  } finally {
+    $('passwordSave').disabled = false;
+  }
 };
-async function refreshAccounts(){const result=await api('/users');$('accountRows').innerHTML=result.users.map(user=>`<tr><td>${esc(user.username)}</td><td>${user.role==='admin'?'管理员':'空调控制 / 策略部署'}</td><td>${user.initial_password?'尚未主动改密':'已重新设置'}</td><td>${esc(new Date(user.password_changed_at).toLocaleString())}</td></tr>`).join('');options('resetUsername',result.users.filter(user=>user.role!=='admin').map(user=>user.username));}
-$('userAdminButton').onclick=guarded(async()=>{await refreshAccounts();$('resetPasswordForm').reset();$('resetPasswordMessage').textContent='';$('temporaryPassword').textContent='';$('temporaryPasswordBox').hidden=true;$('accountDialog').showModal();});
-$('accountClose').onclick=()=>$('accountDialog').close();
-$('accountDialog').addEventListener('close',()=>{$('resetPasswordForm').reset();$('temporaryPassword').textContent='';$('temporaryPasswordBox').hidden=true;$('resetPasswordMessage').textContent='';});
-$('resetPasswordForm').onsubmit=async event=>{
- event.preventDefault();if(!$('confirmReset').checked)return;$('resetPasswordSave').disabled=true;$('resetPasswordMessage').textContent='正在重置…';$('temporaryPassword').textContent='';$('temporaryPasswordBox').hidden=true;
- try{const result=await api('/users/reset-password',{username:$('resetUsername').value,admin_password:$('resetAdminPassword').value});$('resetAdminPassword').value='';$('confirmReset').checked=false;$('temporaryPassword').textContent=result.temporary_password;$('temporaryPasswordBox').hidden=false;$('resetPasswordMessage').textContent=result.user.username+' 的密码已重置。';await refreshAccounts();}
- catch(error){$('resetPasswordMessage').textContent=error.message;}
- finally{$('resetPasswordSave').disabled=false;}
+
+async function refreshAccounts() {
+  const result = await api('/users');
+  $('accountRows').innerHTML = result.users.map(user => `<tr><td>${esc(user.username)}</td><td>${user.role === 'admin' ? '管理员' : '空调控制 / 策略部署'}</td><td>${user.initial_password ? '尚未主动改密' : '已重新设置'}</td><td>${esc(new Date(user.password_changed_at).toLocaleString())}</td></tr>`).join('');
+  options('resetUsername', result.users.filter(user => user.role !== 'admin').map(user => user.username));
+}
+
+$('userAdminButton').onclick = guarded(async () => {
+  await refreshAccounts();
+  $('resetPasswordForm').reset();
+  $('resetPasswordMessage').textContent = '';
+  $('temporaryPassword').textContent = '';
+  $('temporaryPasswordBox').hidden = true;
+  $('accountDialog').showModal();
+});
+
+$('accountClose').onclick = () => $('accountDialog').close();
+
+$('accountDialog').addEventListener('close', () => {
+  $('resetPasswordForm').reset();
+  $('temporaryPassword').textContent = '';
+  $('temporaryPasswordBox').hidden = true;
+  $('resetPasswordMessage').textContent = '';
+});
+
+$('resetPasswordForm').onsubmit = async event => {
+  event.preventDefault();
+  if (!$('confirmReset').checked) return;
+  $('resetPasswordSave').disabled = true;
+  $('resetPasswordMessage').textContent = '正在重置…';
+  $('temporaryPassword').textContent = '';
+  $('temporaryPasswordBox').hidden = true;
+  try {
+    const result = await api('/users/reset-password', {
+      username: $('resetUsername').value,
+      admin_password: $('resetAdminPassword').value
+    });
+    $('resetAdminPassword').value = '';
+    $('confirmReset').checked = false;
+    $('temporaryPassword').textContent = result.temporary_password;
+    $('temporaryPasswordBox').hidden = false;
+    $('resetPasswordMessage').textContent = result.user.username + ' 的密码已重置。';
+    await refreshAccounts();
+  } catch (error) {
+    $('resetPasswordMessage').textContent = error.message;
+  } finally {
+    $('resetPasswordSave').disabled = false;
+  }
 };
-document.querySelectorAll('nav button').forEach(b=>b.onclick=guarded(async()=>{document.querySelectorAll('.page').forEach(p=>p.hidden=p.id!==b.dataset.page);document.querySelectorAll('nav button').forEach(n=>n.classList.toggle('active',n===b));$('pageTitle').textContent=titles[b.dataset.page];if(b.dataset.page==='policy')await refreshPolicies();if(b.dataset.page==='data')await refreshRuns();if(b.dataset.page==='monitor'&&state)draw($('liveChart'),state.history,$('chartMetric').value);}));
-$('manualForm').onsubmit=guarded(async()=>{const r=await api('/manual',{action:{T_set:Number($('setpoint').value),fan_level:$('fan').value,ac_on:$('acOn').checked,ac_mode:'cool'}});notice(`${r.execution_status}${r.error?': '+r.error:''}`,['rejected','uncertain'].includes(r.execution_status));await poll();});
-$('controlForm').onsubmit=guarded(async()=>{await api('/control',{policy:$('controlPolicy').value,parameters:JSON.parse($('controlParams').value),automatic:$('automatic').checked});notice('策略与参数已应用');await poll();});
-$('intervalForm').onsubmit=guarded(async()=>{await api('/intervals',{sampling_interval:Number($('samplingInterval').value),control_interval:Number($('controlInterval').value)});notice('采集与控制周期已分别更新');});
-$('disturbanceForm').onsubmit=guarded(async()=>{await api('/disturbances',{server_powers:JSON.parse($('serverPowers').value),outdoor_temperature:Number($('outdoor').value),door_open:$('doorOpen').checked});notice('虚拟扰动已更新');});
-$('chartMetric').onchange=()=>state&&draw($('liveChart'),state.history,$('chartMetric').value);
-$('refreshPolicies').onclick=guarded(refreshPolicies);$('editPolicy').onchange=refreshVersions;
-$('viewSource').onclick=guarded(async()=>{$('policyCode').value=(await api('/policies/source?name='+encodeURIComponent($('editPolicy').value))).source;$('policyName').value=$('editPolicy').value;notice('已载入当前代码；内置类接口供查看，新版本请使用受限 decide(context) 模板。');});
-$('useTemplate').onclick=()=>{$('policyCode').value=catalog.template;};
-$('codeUpload').onchange=guarded(async()=>{const f=$('codeUpload').files[0];if(f.size>16000)throw Error('策略文件超过 16KB');$('policyCode').value=await f.text();$('policyName').value=f.name.replace(/\.py$/,'').replace(/[^A-Za-z0-9_-]/g,'');});
-$('configUpload').onchange=guarded(async()=>{const f=$('configUpload').files[0];if(f.size>8000)throw Error('参数文件超过 8KB');$('policyParams').value=JSON.stringify(JSON.parse(await f.text()),null,2);});
-$('savePolicy').onclick=guarded(async()=>{const v=await api('/policies/save',{name:$('policyName').value,source:$('policyCode').value,parameters:JSON.parse($('policyParams').value)});$('validationReport').textContent=`语法、接口、${v.validation_cases.length} 个工况与 ${v.closed_loop_validation.duration_seconds} 秒虚拟闭环试跑通过。版本 ${v.version}，尚未部署。`;await refreshPolicies();$('editPolicy').value=v.name;refreshVersions();$('versionSelect').value=v.version;notice('新版本已验证并保存，等待人工确认');});
-$('deployPolicy').onclick=guarded(async()=>{if(!$('confirmDeploy').checked)throw Error('请检查验证结果并勾选人工确认');await api('/policies/deploy',{name:$('editPolicy').value,version:$('versionSelect').value,confirmed:true});await refreshPolicies();notice('版本已部署；可在空调控制页激活');});
-$('deactivatePolicy').onclick=guarded(async()=>{await api('/policies/deactivate',{name:$('editPolicy').value});notice('自动策略已停用，当前空调动作继续保持');await poll();});
-function historyChart(){draw($('historyChart'),historyRows,$('historyColumn').value,'Timestamp');}
-$('loadHistory').onclick=guarded(async()=>{const q=new URLSearchParams({file:$('fileSelect').value,run:$('runSelect').value});historyRows=(await api('/history?'+q)).rows;const columns=Object.keys(historyRows[0]||{});$('historyTable').innerHTML='<thead><tr>'+columns.map(c=>`<th>${esc(c)}</th>`).join('')+'</tr></thead><tbody>'+historyRows.map(r=>'<tr>'+columns.map(c=>`<td>${esc(r[c])}</td>`).join('')+'</tr>').join('')+'</tbody>';const numeric=columns.filter(c=>c!=='Timestamp'&&historyRows.some(r=>r[c]!==''&&Number.isFinite(Number(r[c]))));$('historyChartBox').hidden=!columns.includes('Timestamp')||!numeric.length;if(!$('historyChartBox').hidden){options('historyColumn',numeric);historyChart();}});
-$('historyColumn').onchange=historyChart;
-$('downloadCsv').onclick=()=>{window.location.href=window.playgroundAppUrl('api/download?'+new URLSearchParams({file:$('fileSelect').value,run:$('runSelect').value}));};
-$('alignData').onclick=guarded(async()=>{const r=await api('/align',{});notice(`当前实验已生成 ${r.rows} 行对齐数据`);});
-window.addEventListener('resize',()=>{if(state&&!$('monitor').hidden)draw($('liveChart'),state.history,$('chartMetric').value);});
-setInterval(()=>{if(csrf&&!$('shell').hidden)poll();},2000);
-$('loginSubmit').disabled=false;
-$('loginScriptStatus').hidden=true;
-start().catch(error=>{if(error.status!==401)$('loginError').textContent=error.message;});
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = guarded(async () => {
+  document.querySelectorAll('.page').forEach(p => p.hidden = p.id !== b.dataset.page);
+  document.querySelectorAll('nav button').forEach(n => n.classList.toggle('active', n === b));
+  $('pageTitle').textContent = titles[b.dataset.page];
+  if (b.dataset.page === 'policy') await refreshPolicies();
+  if (b.dataset.page === 'data') await refreshRuns();
+  if (b.dataset.page === 'monitor' && state) renderLiveChart(state);
+}));
+
+$('manualForm').onsubmit = guarded(async () => {
+  const r = await api('/manual', {
+    action: {
+      T_set: Number($('setpoint').value),
+      fan_level: $('fan').value,
+      ac_on: $('acOn').checked,
+      ac_mode: 'cool'
+    }
+  });
+  notice(`${r.execution_status}${r.error ? ': ' + r.error : ''}`, ['rejected', 'uncertain'].includes(r.execution_status));
+  await poll();
+});
+
+$('controlForm').onsubmit = guarded(async () => {
+  await api('/control', {
+    policy: $('controlPolicy').value,
+    parameters: JSON.parse($('controlParams').value),
+    automatic: $('automatic').checked
+  });
+  notice('策略与参数已应用');
+  await poll();
+});
+
+$('intervalForm').onsubmit = guarded(async () => {
+  await api('/intervals', {
+    sampling_interval: Number($('samplingInterval').value),
+    control_interval: Number($('controlInterval').value)
+  });
+  notice('采集与控制周期已分别更新');
+});
+
+$('disturbanceForm').onsubmit = guarded(async () => {
+  await api('/disturbances', {
+    server_powers: JSON.parse($('serverPowers').value),
+    outdoor_temperature: Number($('outdoor').value),
+    door_open: $('doorOpen').checked
+  });
+  notice('虚拟扰动已更新');
+});
+
+$('chartMetric').onchange = () => state && renderLiveChart(state);
+
+$('refreshPolicies').onclick = guarded(refreshPolicies);
+
+$('editPolicy').onchange = refreshVersions;
+
+$('viewSource').onclick = guarded(async () => {
+  $('policyCode').value = (await api('/policies/source?name=' + encodeURIComponent($('editPolicy').value))).source;
+  $('policyName').value = $('editPolicy').value;
+  notice('已载入当前代码；内置类接口供查看，新版本请使用受限 decide(context) 模板。');
+});
+
+$('useTemplate').onclick = () => {
+  $('policyCode').value = catalog.template;
+};
+
+$('codeUpload').onchange = guarded(async () => {
+  const f = $('codeUpload').files[0];
+  if (f.size > 16000) throw Error('策略文件超过 16KB');
+  $('policyCode').value = await f.text();
+  $('policyName').value = f.name.replace(/\.py$/, '').replace(/[^A-Za-z0-9_-]/g, '');
+});
+
+$('configUpload').onchange = guarded(async () => {
+  const f = $('configUpload').files[0];
+  if (f.size > 8000) throw Error('参数文件超过 8KB');
+  $('policyParams').value = JSON.stringify(JSON.parse(await f.text()), null, 2);
+});
+
+$('savePolicy').onclick = guarded(async () => {
+  const v = await api('/policies/save', {
+    name: $('policyName').value,
+    source: $('policyCode').value,
+    parameters: JSON.parse($('policyParams').value)
+  });
+  $('validationReport').textContent = `语法、接口、${v.validation_cases.length} 个工况与 ${v.closed_loop_validation.duration_seconds} 秒虚拟闭环试跑通过。版本 ${v.version}，尚未部署。`;
+  await refreshPolicies();
+  $('editPolicy').value = v.name;
+  refreshVersions();
+  $('versionSelect').value = v.version;
+  notice('新版本已验证并保存，等待人工确认');
+});
+
+$('deployPolicy').onclick = guarded(async () => {
+  if (!$('confirmDeploy').checked) throw Error('请检查验证结果并勾选人工确认');
+  await api('/policies/deploy', {
+    name: $('editPolicy').value,
+    version: $('versionSelect').value,
+    confirmed: true
+  });
+  await refreshPolicies();
+  notice('版本已部署；可在空调控制页激活');
+});
+
+$('deactivatePolicy').onclick = guarded(async () => {
+  await api('/policies/deactivate', {
+    name: $('editPolicy').value
+  });
+  notice('自动策略已停用，当前空调动作继续保持');
+  await poll();
+});
+
+function historyChart() {
+  draw($('historyChart'), historyRows, $('historyColumn').value, 'Timestamp');
+}
+
+$('loadHistory').onclick = guarded(async () => {
+  const q = new URLSearchParams({
+    file: $('fileSelect').value,
+    run: $('runSelect').value
+  });
+  historyRows = (await api('/history?' + q)).rows;
+  if ($('fileSelect').value === 'fan_speed_raw.csv') {
+  historyRows = historyRows.map(row => {
+    const valid =
+      row.quality === 'ok' &&
+      row.value != null &&
+      String(row.value).trim() !== '' &&
+      Number.isFinite(Number(row.value));
+
+    return {
+      Timestamp: row.timestamp,
+      '空调送风速度 (m/s)': valid ? Number(row.value) : 0,
+      '数据状态': row.quality,
+      '错误信息': row.error || ''
+    };
+  });
+}
+
+  const columns = Object.keys(historyRows[0] || {});
+  $('historyTable').innerHTML = '<thead><tr>' + columns.map(c => `<th>${esc(c)}</th>`).join('') + '</tr></thead><tbody>' + historyRows.map(r => '<tr>' + columns.map(c => `<td>${esc(r[c])}</td>`).join('') + '</tr>').join('') + '</tbody>';
+  const numeric = columns.filter(c => c !== 'Timestamp' && historyRows.some(r => r[c] !== '' && Number.isFinite(Number(r[c]))));
+  $('historyChartBox').hidden = !columns.includes('Timestamp') || !numeric.length;
+  if (!$('historyChartBox').hidden) {
+    options('historyColumn', numeric);
+    historyChart();
+  }
+});
+
+$('historyColumn').onchange = historyChart;
+
+$('downloadCsv').onclick = () => {
+  window.location.href = window.playgroundAppUrl('api/download?' + new URLSearchParams({
+    file: $('fileSelect').value,
+    run: $('runSelect').value
+  }));
+};
+
+$('alignData').onclick = guarded(async () => {
+  const r = await api('/align', {});
+  notice(`当前实验已生成 ${r.rows} 行对齐数据`);
+});
+
+window.addEventListener('resize', () => {
+  if (state && !$('monitor').hidden) renderLiveChart(state);
+});
+
+setInterval(() => {
+  if (csrf && !$('shell').hidden) poll();
+}, 2000);
+
+$('loginSubmit').disabled = false;
+
+$('loginScriptStatus').hidden = true;
+start().catch(error => {
+  if (error.status !== 401) $('loginError').textContent = error.message;
+});
+
 
 // CX-IR001: explicit button clicks only; polling never touches the serial port.
-let cxBusy=false;
-function renderCx(s){
- const cx=s.cx_ir001||{},enabled=cx.enabled===true;
- $('cxControl').hidden=!enabled;$('manualForm').hidden=enabled;
- for(const el of $('controlForm').querySelectorAll('input,select,textarea,button'))el.disabled=enabled;
- if(!enabled)return;
- $('controlStatus').textContent='真实空调：仅手动按钮控制。自动策略未接入；设备回包不是空调实际状态反馈。';
- $('cxTarget').textContent=`真实空调：${cx.port} / ${cx.baudrate} / 地址 ${cx.address} · 仅手动控制`;
- if(!$('cxTemp').options.length)options('cxTemp',cx.temperatures||s.actions.temperatures,24);
- if(cx.last_command&&!cxBusy)showCxResult(cx.last_command);
+let cxBusy = false;
+
+function renderCx(s) {
+  const cx = s.cx_ir001 || {},
+    enabled = cx.enabled === true;
+  $('cxControl').hidden = !enabled;
+  $('manualForm').hidden = enabled;
+  for (const el of $('controlForm').querySelectorAll('input,select,textarea,button')) el.disabled = enabled;
+  if (!enabled) return;
+  $('controlStatus').innerHTML = `
+  <dd class="control-status-message">
+    真实空调：仅手动按钮控制。自动策略未接入。
+  </dd>
+`;
+  $('cxTarget').textContent = ``;
+  if (!$('cxTemp').options.length) options('cxTemp', cx.temperatures || s.actions.temperatures, 24);
+  if (cx.last_command && !cxBusy) showCxResult(cx.last_command);
 }
-function showCxResult(r){
- $('cxResult').textContent=(r.communication_success?'控制器已应答；请观察空调实际效果':'执行状态不确定：'+(r.error||'未收到有效应答'))+`\n命令：${r.command} = ${r.value}\nTX: ${r.tx}\nRX: ${r.rx}`;
+
+function showCxResult(r) {
+  const steps = r.steps || [];
+  const fanStep = steps.find(step => step.command === 'fan');
+  let message;
+  if (r.command === 'fan' && r.communication_success) {
+    message = `风速指令及温度恢复指令已应答，目标温度 ${r.restore_temperature}℃；请观察空调实际效果`;
+  } else if (r.command === 'fan' && fanStep?.communication_success) {
+    message = `风速指令已应答，但恢复 ${r.restore_temperature}℃ 失败，请重新设置温度。${r.error || ''}`;
+  } else {
+    message = r.communication_success ? '控制器已应答；请观察空调实际效果' : '执行状态不确定：' + (r.error || '未收到有效应答');
+  }
+  const details = steps.length ? steps.map(step => `命令：${step.command} = ${step.value}` + `\n结果：${step.communication_success ? '已应答' : '未确认'}` + `\nTX: ${step.tx || ''}\nRX: ${step.rx || ''}`).join('\n\n') : `命令：${r.command} = ${r.value}\nTX: ${r.tx}\nRX: ${r.rx}`;
+  $('cxResult').textContent = message + '\n\n' + details;
 }
-for(const button of document.querySelectorAll('[data-cx]'))button.onclick=guarded(async()=>{
- if(cxBusy)return;
- const command=button.dataset.cx;
- const ids={temp:'cxTemp',fan:'cxFan',mode:'cxMode',light:'cxLight'};
- let value=command==='power'?button.dataset.value:$(ids[command]).value;
- if(command==='temp')value=Number(value);
- cxBusy=true;for(const b of document.querySelectorAll('[data-cx]'))b.disabled=true;
- $('cxResult').textContent='正在发送，请勿重复操作…';
- try{const r=await api('/ac/manual',{command,value});showCxResult(r);notice(r.communication_success?'控制器已应答，请观察实际效果':r.error||'执行状态不确定',!r.communication_success);}
- catch(e){$('cxResult').textContent='请求未完成：'+e.message+'；若已发送，请先检查空调状态，不要立即重试。';throw e;}
- finally{cxBusy=false;for(const b of document.querySelectorAll('[data-cx]'))b.disabled=false;}
+for (const button of document.querySelectorAll('[data-cx]')) button.onclick = guarded(async () => {
+  if (cxBusy) return;
+  const command = button.dataset.cx;
+  const ids = {
+    temp: 'cxTemp',
+    fan: 'cxFan',
+    mode: 'cxMode',
+    light: 'cxLight'
+  };
+  let value = command === 'power' ? button.dataset.value : $(ids[command]).value;
+  if (command === 'temp') value = Number(value);
+  cxBusy = true;
+  for (const b of document.querySelectorAll('[data-cx]')) b.disabled = true;
+  $('cxResult').textContent = '正在发送，请勿重复操作…';
+  try {
+    const r = await api('/ac/manual', {
+      command,
+      value
+    });
+    showCxResult(r);
+    notice(r.communication_success ? '控制器已应答，请观察实际效果' : r.error || '执行状态不确定', !r.communication_success);
+  } catch (e) {
+    $('cxResult').textContent = '请求未完成：' + e.message + '；若已发送，请先检查空调状态，不要立即重试。';
+    throw e;
+  } finally {
+    cxBusy = false;
+    for (const b of document.querySelectorAll('[data-cx]')) b.disabled = false;
+  }
 });

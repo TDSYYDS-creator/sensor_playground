@@ -22,7 +22,7 @@ sampling_interval = 5.0
 simulation_update_interval = 1.0
 simulation_random_seed = 42
 
-project_dir = Path(__file__).resolve().parent
+project_dir = Path(__file__).resolve().parents[1]
 output_dir = project_dir / "outputs"
 log_dir = project_dir / "logs"
 

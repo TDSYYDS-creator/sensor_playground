@@ -1,7 +1,7 @@
 """Trusted controller contract; uploaded Python subsets use decide(context)."""
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from action_mapping import Action
+from sensor_platform.action_mapping import Action
 
 @dataclass
 class ControlInput:

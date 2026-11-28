@@ -13,8 +13,8 @@ from pymodbus.datastore import (
 )
 from pymodbus.server import ModbusTcpServer
 
-import config
-from signal_generator import SignalGenerator
+from sensor_platform import config
+from sensor_platform.signal_generator import SignalGenerator
 
 
 def _data_block(values):

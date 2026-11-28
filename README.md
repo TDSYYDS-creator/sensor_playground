@@ -1,6 +1,76 @@
-# Sensor Playground — 闭环控制实验平台
+# Data Center TwinLab — 数据中心智能孪生平台
 
 在原有 **38 个物理设备、48 个测点**采集平台上增加共享机房模型、Modbus 空调模拟器、Manual/RBC/PID、独立安全检查、动作审计和网页控制台。原有测点地址、多通道能力、寄存器解析、五张 CSV 宽表与历史数据全部保留。
+
+
+## 文件项目
+
+| 目录 / 文件 | 功能与内容 |
+|---|---|
+| **`sensor_platform/`** | **核心业务模块**：传感器采集、数据解析、设备仿真、控制管理、安全检查、数据存储和 Python API 服务；包含 `config.py`、`platform_config.py` |
+| `configs/` | 运行配置目录；`settings.json` 管理端口、采集周期、设备参数、仿真参数和安全阈值 |
+| `controllers/` | 控制算法模块；包含手动控制、RBC、PID，以及 MPC、DRL 接口 |
+| `sensor_platform/ac_control/` | 空调设备控制模块；包含红外控制器通信驱动、网页控制逻辑及使用说明 |
+| `sensor_platform/fan_speed/` | 风速传感器模块；负责读取设备数据、数值换算和记录 |
+| `firmware/` | 设备固件与协议配置；保存寄存器、指令映射及适用条件等信息 |
+| `web/` | Web 服务；包含 Node 服务、登录认证、安全机制、接口代理及前端测试 |
+| `web/public/` | 网页静态资源；包含 HTML 页面、CSS 样式和 JavaScript 交互逻辑 |
+| `analysis/` | 离线数据分析；包含 `visualization.ipynb` 和 `analysis_plots.py`，用于实验曲线绘制与策略对比 |
+| `examples/` | 示例策略及参数文件，供学习、修改和部署验证使用 |
+| `tests/` | Python 单元测试和端到端仿真验证脚本 |
+| `scripts/` | 辅助运维脚本；目前包含校园网络访问配置脚本 |
+| `docs/` | 项目文档；包含开发规划、数字孪生方案、使用说明、协议审查及交付记录 |
+| `data/` | 本地持久化应用数据；目前包含 `auth/` 账户数据 |
+| `outputs/` | 实验结果；按每次运行建立独立目录，保存采集数据、控制记录、配置快照和对齐数据 |
+| `runtime/` | 运行状态与辅助文件；包含启动锁、会话信息、策略版本、测试报告和历史备份。**其中策略等内容需要保留，不宜整体当缓存删除** |
+| `logs/` | 服务运行日志，用于检查启动、通信和运行异常 |
+| `.venv/` | 项目 Python 虚拟环境及安装的依赖 |
+| `__pycache__/` | Python 自动生成的字节码缓存，各 Python 目录下均可能出现 |
+| `.git/` | Git 版本管理数据，保存提交历史和版本状态 |
+| **`README.md`** | **项目总入口文档**：介绍功能、启动方式、配置方法和使用流程 |
+| `requirements.txt` | Python 依赖列表，用于安装项目运行环境 |
+| `.gitignore` | Git 忽略规则，避免提交虚拟环境、运行数据、日志和账户数据等文件 |
+| **`启动平台.bat`** | **Windows 双击启动入口**，调用 `start.ps1` |
+| `start.ps1` | PowerShell 启动入口，定位 Python 环境并调用 `launch.py` |
+| `launch.py` | 平台启动管理器，协调 Python 后端与 Node 服务，管理启动锁和运行会话 |
+| `stop.ps1` | PowerShell 停止入口，调用停止逻辑并检查本项目残留的网页服务进程 |
+| `stop.py` | 根据运行会话向 Python 后端发送关闭请求 |
+
+
+sensor_platform/ 内部文件的具体分工：
+```
+sensor_platform/
+├── ac_control/      # 空调设备通信与控制
+├── fan_speed/       # 风速传感器读取
+├── config.py
+├── platform_config.py
+└── 其他核心业务模块
+```
+
+其他核心业务模块：
+| 文件 | 功能 |
+|---|---|
+| `config.py` | 传感器测点、通信参数、数据类型、换算规则及采集输出位置 |
+| `platform_config.py` | 项目根路径定位、运行配置加载与校验、UTC 时间及硬件启用检查 |
+| `platform_service.py` | Python 后端主服务，组织采集、仿真、控制、状态查询及 API |
+| `modbus_client.py` | Modbus TCP / RTU 客户端通信 |
+| `rs485_bus.py` | RS485 总线共享与通信协调 |
+| `polling.py` | 生成读取计划、周期轮询传感器并记录采集结果 |
+| `data_parser.py` | 原始寄存器解码、字节顺序处理及物理量换算 |
+| `data_storage.py` | 创建实验目录并保存测量数据 CSV |
+| `signal_generator.py` | 生成模拟测量信号并编码为寄存器数据 |
+| `sensor_simulator.py` | 模拟传感器 Modbus 服务 |
+| `room_environment.py` | 房间环境与热动态仿真 |
+| `ac_simulator.py` | 空调控制设备的 Modbus 仿真 |
+| `ac_driver.py` | 空调控制指令发送与执行结果验证 |
+| `action_mapping.py` | 控制动作与设备指令、红外码及寄存器的映射 |
+| `control_manager.py` | 协调控制器、控制周期、动作执行及运行状态 |
+| `safety_manager.py` | 检查动作范围、数据有效性和控制安全条件 |
+| `policy_manager.py` | 策略保存、版本管理、验证、部署与回滚 |
+| `policy_worker.py` | 在受限执行逻辑中解析并运行用户策略 |
+| `action_logger.py` | 记录控制动作、执行结果与控制事件 |
+| `alignment.py` | 按时间关联测量数据与已生效动作，生成分析数据集 |
+
 
 ## 一键启动（Windows / Conda）
 
@@ -23,7 +93,7 @@ python -m pip install -r requirements.txt
 python launch.py
 ```
 
-访问 [Web Dashboard](http://127.0.0.1:3000)。现支持9位成员独立账号和原 `admin`；成员均可控制空调和部署策略，详见 `USER_ACCOUNTS.md`。首次启动建立缺失账号，已有密码持久保留；用户可凭用户名及当前密码自愿改密，不强制更改。Node后端仅使用内置模块，无需npm install。`PLAYGROUND_WEB_PASSWORD`只在首次建立admin时指定初始密码（至少16位），不会覆盖已有管理员密码；首次管理员密码在终端显示。启动后浏览器可关闭，采集和控制继续运行。
+访问 [Web Dashboard](http://127.0.0.1:3000)。现支持9位成员独立账号和原 `admin`；成员均可控制空调和部署策略，详见 `docs/USER_ACCOUNTS.md`。首次启动建立缺失账号，已有密码持久保留；用户可凭用户名及当前密码自愿改密，不强制更改。Node后端仅使用内置模块，无需npm install。`PLAYGROUND_WEB_PASSWORD`只在首次建立admin时指定初始密码（至少16位），不会覆盖已有管理员密码；首次管理员密码在终端显示。启动后浏览器可关闭，采集和控制继续运行。
 
 本机已将 Node.js 和所需运行库固定保存在项目的 `.tools/node/` 中。启动程序优先使用这里的 Node，无需修改系统 PATH，也不依赖 Codex 的安装版本；重启电脑或更新 Codex 后仍可使用。`runtime/node_path.txt` 只记录最近使用的位置，不能代替 Node 本身。备份或移动完整项目时请一并保留 `.tools/`；若缺少运行时，可安装 Node.js 20+ 后重新打开终端，或将 `PLAYGROUND_NODE` 设为有效的 node.exe 完整路径。
 
@@ -32,7 +102,7 @@ python launch.py
 ## 配置和模块关系
 
 ```text
-settings.json + config.py(保留原测点) + firmware/known29.json
+configs/settings.json + sensor_platform/config.py(保留原测点) + firmware/known29.json
                           ↓
 RoomEnvironment ← AC 模拟器 :1503 ← ACDriver ← ControlManager ← Manual / RBC / PID
       ↓                                           ↑                  ↑
@@ -45,7 +115,7 @@ RoomEnvironment ← AC 模拟器 :1503 ← ACDriver ← ControlManager ← Manua
 
 两个模拟器在同一 Python 进程共享唯一 `RoomEnvironment`，通过真正的 TCP 请求读取传感器和写入空调。物理更新使用事件循环；采集、控制、对齐、HTTP 服务分属工作线程。上传策略在受限子进程解释执行并设置超时。周期按单调时钟调度，记录采用 UTC；网页展示本地时间。
 
-`settings.json` 集中管理端口、采集周期（默认 5 秒）、自动控制周期（默认 300 秒）、随机种子、模拟加速倍率、RC 参数、安全阈值和动作空间。`config.py` 保持原有设备表、线序及换算。网页调整周期、参数和扰动只对本次运行生效；要持久化请修改配置文件。短周期和 `simulation.speed > 1` 仅用于虚拟实验；加速倍率只加速物理模型，日志仍使用真实 UTC，不能把真实采样秒误认为模拟物理秒。
+`configs/settings.json` 集中管理端口、采集周期（默认 5 秒）、自动控制周期（默认 300 秒）、随机种子、模拟加速倍率、RC 参数、安全阈值和动作空间。`sensor_platform/config.py` 保持原有设备表、线序及换算。网页调整周期、参数和扰动只对本次运行生效；要持久化请修改配置文件。短周期和 `simulation.speed > 1` 仅用于虚拟实验；加速倍率只加速物理模型，日志仍使用真实 UTC，不能把真实采样秒误认为模拟物理秒。
 
 热模型采用空气和墙体两个热容节点，计入三台服务器、室外换热、门、制冷负荷和送风；COP 暂设 3.2。送风强度影响风速、制冷和风机功耗，温度具有热惯性。原 07/09 作为虚拟回风、08/10 作为虚拟送风；保留原始传感器身份与位置字段。模型用于闭环软件验证，尚未进行实测辨识。固定种子和物理步/动作序列可复现；实际 TCP 调度时刻会有差异。
 
@@ -85,7 +155,7 @@ Sangfor网页代理会把属性访问改写成含`0000+4`等旧式八进制字�
 
 `communication_success` 仅表示 Modbus 应答。虚拟环境经共享状态核对后标记 `simulated_verified`；未来真实红外模式只能标记 `assumed_executed`，`execution_verified=false`。失败指令无生效时间，保留上一次已知指令并标记 uncertain，不作为新有效动作。`held` 表示继续保持既有指令，没有重新发射。
 
-打开 `visualization.ipynb` 执行全部单元，保留五类原曲线，新增八行共用时间轴的设定点、风档、空气温度、送风温度/速度、空调功率、三台服务器功率及策略曲线。最后单元可选多个实验比较；动作和策略为阶梯曲线。也可调用 `analysis_plots.closed_loop_plot()` 导出图像。
+打开 `analysis/visualization.ipynb` 执行全部单元，保留五类原曲线，新增八行共用时间轴的设定点、风档、空气温度、送风温度/速度、空调功率、三台服务器功率及策略曲线。最后单元可选多个实验比较；动作和策略为阶梯曲线。也可调用 `analysis.analysis_plots.closed_loop_plot()` 导出图像。
 
 ## 自动验证
 
@@ -96,7 +166,7 @@ node --check web/server.js
 node --check web/public/app.js
 ```
 
-端到端实验使用独立 loopback 端口 11502/11503/18765/13000，60 倍物理加速，检查登录与未授权拒绝、38/48 采集、FC06 指令、物理响应、Manual/RBC/PID、MPC/DRL 拒绝、保存/确认/部署/回滚、非法动作拒绝、UTC 日志、无未来动作对齐和 CSV 下载。报告为 `runtime/e2e_report.json`，生成数据在新的 outputs 实验目录。单元测试另覆盖多通道、线序、容量、热惯性、门/热负荷、启停限制、超时、通信失败与缺失/过期数据。详见 `DELIVERY.md`。
+端到端实验使用独立 loopback 端口 11502/11503/18765/13000，60 倍物理加速，检查登录与未授权拒绝、38/48 采集、FC06 指令、物理响应、Manual/RBC/PID、MPC/DRL 拒绝、保存/确认/部署/回滚、非法动作拒绝、UTC 日志、无未来动作对齐和 CSV 下载。报告为 `runtime/e2e_report.json`，生成数据在新的 outputs 实验目录。单元测试另覆盖多通道、线序、容量、热惯性、门/热负荷、启停限制、超时、通信失败与缺失/过期数据。详见 `docs/DELIVERY.md`。
 
 ## 网络、权限与实物接入边界
 
@@ -104,36 +174,36 @@ node --check web/public/app.js
 
 本次没有连接真实串口。`sensor_mode` / `ac_mode` 默认 simulation，硬件模式默认拒绝。实物到货后应依次核对：
 
-- 依据厂家手册确认固件容量、触发值、PDU 地址、学习码、关闭自动/定时功能的方法；已根据用户补充的 V3.9 手册核对 `firmware/known29.json`，加入适用固件条件、轮换与定时寄存器；启动时关闭并读回验证。手册发射写入值缺少明确示例，触发值 1 仍是待厂家确认的模拟约定，`verified_for_hardware=false`。不含未经确认的 60 组地址。详见 `PROTOCOL_REVIEW.md`。
+- 依据厂家手册确认固件容量、触发值、PDU 地址、学习码、关闭自动/定时功能的方法；已根据用户补充的 V3.9 手册核对 `firmware/known29.json`，加入适用固件条件、轮换与定时寄存器；启动时关闭并读回验证。手册发射写入值缺少明确示例，触发值 1 仍是待厂家确认的模拟约定，`verified_for_hardware=false`。不含未经确认的 60 组地址。详见 `docs/PROTOCOL_REVIEW.md`。
 - 另建经核对的固件 JSON；按温度和风档顺序学习 27 个码，或调整离散动作配置。动作数超容量会在启动时报错。16–30°C 只是理论范围，默认动作 20–28°C、三档；与现场安全许可无关。
-- 空调独立转换器：修改 `settings.ac` 串口/Slave ID，默认 4800、8N1、Slave 1；传感器沿用 `config.py` 的串口和 MEASUREMENTS。以后 Wi-Fi 功率计可通过产生统一 Reading 的独立采集适配器接入，当前未实现厂商 Wi-Fi 协议。
+- 空调独立转换器：修改 `settings.ac` 串口/Slave ID，默认 4800、8N1、Slave 1；传感器沿用 `sensor_platform/config.py` 的串口和 MEASUREMENTS。以后 Wi-Fi 功率计可通过产生统一 Reading 的独立采集适配器接入，当前未实现厂商 Wi-Fi 协议。
 - 重新审核安全限值/回退动作，配套独立高温报警。配置硬件四项确认均 true，固件 verified_for_hardware=true，并由操作员显式设置 `SENSOR_PLAYGROUND_HARDWARE_AUTH=I_HAVE_VERIFIED_THE_HARDWARE` 后才允许创建串口驱动。混合虚拟/硬件实验当前拒绝。此开关不能替代现场审批和调试。
 
 ## 原有采集工具与测点配置参考
 
-下面保留原项目的独立采集使用说明。`sensor_simulator.py` 独立运行仍是原有随机信号测试工具；完整闭环请使用上述 `launch.py`，由共享模型驱动所有测点。独立 RTU 入口同样需要先通过上述硬件授权门禁。
+下面保留原项目的独立采集使用说明。`sensor_platform/sensor_simulator.py` 独立运行仍是原有随机信号测试工具；完整闭环请使用上述 `launch.py`，由共享模型驱动所有测点。独立 RTU 入口同样需要先通过上述硬件授权门禁。
 
 在真实传感器到货前，用独立的 Modbus TCP Server 和 Client 验证机房采集流程。默认模拟 38 个物理传感器、38 个从站和 48 个测点。空气温湿度传感器每个提供两个测点，多通道模块可让多个物理传感器共享一个从站。
 
 ```text
-signal_generator.py → sensor_simulator.py ── Modbus TCP ──→ modbus_client.py
+sensor_platform/signal_generator.py → sensor_platform/sensor_simulator.py ── Modbus TCP ──→ sensor_platform/modbus_client.py
                                                               ↓
-                         visualization.ipynb ← CSV ← data_storage.py ← polling.py ↔ data_parser.py
+                         analysis/visualization.ipynb ← CSV ← sensor_platform/data_storage.py ← sensor_platform/polling.py ↔ sensor_platform/data_parser.py
 ```
 
-服务端和采集端分别读取 `config.py`。服务端每秒更新寄存器。采集端每 5 秒按从站顺序读取，对同一个从站和同一个功能码下的连续寄存器合并发出请求。采集端从 TCP 响应取得数据。
+服务端和采集端分别读取 `sensor_platform/config.py`。服务端每秒更新寄存器。采集端每 5 秒按从站顺序读取，对同一个从站和同一个功能码下的连续寄存器合并发出请求。采集端从 TCP 响应取得数据。
 
 | 文件 | 职责 |
 | --- | --- |
 | `requirements.txt` | 项目依赖，固定 PyModbus 3.11.4 并安装串口支持 |
-| `config.py` | TCP/RTU 参数、采集与仿真参数、测点配置 |
-| `signal_generator.py` | 生成带噪声的模拟信号并编码为原始寄存器 |
-| `sensor_simulator.py` | 初始化多个从站的数据区、监听 TCP 并定时更新寄存器 |
-| `modbus_client.py` | 创建 TCP/RTU 客户端，发起 FC03/FC04 请求并处理通信异常 |
-| `data_parser.py` | 按数据类型和线序解码，并应用缩放系数与偏移量 |
-| `data_storage.py` | 创建实验目录，追加五张宽表和一张测点明细表 |
-| `polling.py` | 按计划轮询、记录数据质量、输出耗时和通信统计 |
-| `visualization.ipynb` | 从选定实验读取 CSV 并绘制五类时序图 |
+| `sensor_platform/config.py` | TCP/RTU 参数、采集与仿真参数、测点配置 |
+| `sensor_platform/signal_generator.py` | 生成带噪声的模拟信号并编码为原始寄存器 |
+| `sensor_platform/sensor_simulator.py` | 初始化多个从站的数据区、监听 TCP 并定时更新寄存器 |
+| `sensor_platform/modbus_client.py` | 创建 TCP/RTU 客户端，发起 FC03/FC04 请求并处理通信异常 |
+| `sensor_platform/data_parser.py` | 按数据类型和线序解码，并应用缩放系数与偏移量 |
+| `sensor_platform/data_storage.py` | 创建实验目录，追加五张宽表和一张测点明细表 |
+| `sensor_platform/polling.py` | 按计划轮询、记录数据质量、输出耗时和通信统计 |
+| `analysis/visualization.ipynb` | 从选定实验读取 CSV 并绘制五类时序图 |
 | `outputs/<实验目录>/` | 采集程序生成的数据文件 |
 | `logs/communication.log` | 采集程序追加的通信、解析和周期超时日志 |
 
@@ -154,19 +224,19 @@ python -m venv .venv
 终端一启动虚拟传感器，等到出现 `127.0.0.1:1502` 的启动消息。
 
 ```powershell
-.\.venv\Scripts\python.exe sensor_simulator.py
+.\.venv\Scripts\python.exe -m sensor_platform.sensor_simulator
 ```
 
 终端二先运行三轮，便于验证。正常情况下每轮应显示成功 38、失败 0。三轮完成后退出。
 
 ```powershell
-.\.venv\Scripts\python.exe polling.py --cycles 3
+.\.venv\Scripts\python.exe -m sensor_platform.polling --cycles 3
 ```
 
 需要持续记录时，在终端二运行以下命令。用 Ctrl+C 结束采集和仿真。
 
 ```powershell
-.\.venv\Scripts\python.exe polling.py
+.\.venv\Scripts\python.exe -m sensor_platform.polling
 ```
 
 ## 仿真和采集数据
@@ -205,7 +275,7 @@ python -m venv .venv
 
 ## 可视化
 
-1. 打开 `visualization.ipynb`，选择项目环境的 Python 内核。
+1. 打开 `analysis/visualization.ipynb`，选择项目环境的 Python 内核。
 2. 使用 **Run All** 运行全部单元。Notebook 会选取 `outputs` 中最近一个有数据的实验。也可把 `RUN_DIR` 设为指定子目录。若更改了 `config.output_dir`，同步修改 Notebook 的 `OUTPUT_ROOT`。
 3. 将 `SENSORS` 中对应项设置为列名列表，例如温度设为 `["Sensor_01", "Sensor_11"]`。保留 `None` 会绘制该物理量的全部测点。横轴显示 UTC，缺失采样保持为空，门禁采用阶梯图。
 
@@ -216,7 +286,7 @@ python -m venv .venv
 | 现象 | 排查方法 |
 | --- | --- |
 | `ModuleNotFoundError` | 检查终端和 Notebook 是否使用项目的 `.venv`，用同一解释器重装依赖 |
-| Server 启动失败 | 确认 1502 端口未被已有仿真实例占用。可用 `Get-NetTCPConnection -LocalPort 1502 -State Listen` 查询。也可在 `config.py` 修改端口并重启两个程序 |
+| Server 启动失败 | 确认 1502 端口未被已有仿真实例占用。可用 `Get-NetTCPConnection -LocalPort 1502 -State Listen` 查询。也可在 `sensor_platform/config.py` 修改端口并重启两个程序 |
 | 全部从站均失败 | 查看服务端是否已启动，确认主机、端口与模式匹配。检查 `logs/communication.log` |
 | 个别从站失败或返回异常码 | 核对从站地址、FC03/FC04、零基地址及范围。手册中的 40001、30001 等编号通常需转换为 PDU 地址 |
 | 数值明显偏离预期 | 核对有符号/无符号、寄存器数量、字节序、字序、缩放系数和偏移量 |
@@ -224,7 +294,7 @@ python -m venv .venv
 
 ## 接入真实 RS485 传感器
 
-在 `config.py` 中把 `communication_mode` 从 `"TCP"` 改为 `"RTU"`。在 Windows 设备管理器中确认转换器的 COM 口，填写 `serial_port`。按设备手册设置 `baudrate`、`bytesize`、`parity`、`stopbits`，按总线实际响应时间调整 `timeout`、`retries` 和 `sampling_interval`。保证同一总线内各设备串口参数匹配，独立设备的从站地址不冲突。通过 USB 转 RS485 转换器连接设备后运行 `polling.py`；虚拟服务可以停止。
+在 `sensor_platform/config.py` 中把 `communication_mode` 从 `"TCP"` 改为 `"RTU"`。在 Windows 设备管理器中确认转换器的 COM 口，填写 `serial_port`。按设备手册设置 `baudrate`、`bytesize`、`parity`、`stopbits`，按总线实际响应时间调整 `timeout`、`retries` 和 `sampling_interval`。保证同一总线内各设备串口参数匹配，独立设备的从站地址不冲突。通过 USB 转 RS485 转换器连接设备后运行 `sensor_platform/polling.py`；虚拟服务可以停止。
 
 在 `MEASUREMENTS` 中新增一个 `Measurement`，或用 `dataclasses.replace` 调整默认条目。每行配置代表一个测量量。复用同一个 `sensor_id` 可表示同一物理传感器上的温度和湿度。复用 `slave_id` 可表示采集模块上的多个测点。填写手册中的功能码、零基起始地址、数量、类型、字节序和字序；物理值按 `decoded_value * scale_factor + offset` 计算。`Int32`、`UInt32` 和 `Float32` 需配置两个寄存器。`byte_order="little"` 会交换每个 16 位寄存器中的两个字节，`word_order="little"` 会反转两个寄存器的顺序。把未接入的设备设为 `enabled=False`。
 
@@ -246,3 +316,4 @@ MEASUREMENTS = [
 ```
 
 如果模块返回每通道两个寄存器的 Float32，应按手册同时调整 `register_address`、`register_count`、`data_type`、线序和换算参数。当前采集器支持 FC03 和 FC04。真实门禁如使用 Coil 或 Discrete Input，需在通信及解析层增加相应的位读取支持。
+

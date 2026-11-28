@@ -3,8 +3,8 @@ from dataclasses import asdict
 import math
 import random
 import threading
-from action_mapping import Action
-import config
+from sensor_platform.action_mapping import Action
+from sensor_platform import config
 
 class RoomEnvironment:
     def __init__(self, settings):

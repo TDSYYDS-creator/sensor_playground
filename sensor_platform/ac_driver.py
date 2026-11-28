@@ -1,7 +1,7 @@
 """One owner and one interface for TCP simulation / explicitly authorized RTU."""
 import threading
 from pymodbus.client import ModbusTcpClient, ModbusSerialClient
-from platform_config import hardware_gate
+from sensor_platform.platform_config import hardware_gate
 
 class ACDriver:
     def __init__(self, settings, mapping):

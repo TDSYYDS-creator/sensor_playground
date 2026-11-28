@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from launch import acquire_launcher_lock
-from platform_config import ROOT
+from sensor_platform.platform_config import ROOT
 
 
 class LauncherLockTests(unittest.TestCase):

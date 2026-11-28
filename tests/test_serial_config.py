@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import Mock, patch
-from ac_control.cx_ir001 import Controller, configured_port
+from sensor_platform.ac_control.cx_ir001 import Controller, configured_port
 
 class Tests(unittest.TestCase):
     def test_default_port_reads_settings(self):
@@ -11,7 +11,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(serial.call_args.args[0],'COM19')
 
     def test_explicit_override_is_preserved(self):
-        with patch('ac_control.cx_ir001.configured_port') as configured, patch('serial.Serial') as serial:
+        with patch('sensor_platform.ac_control.cx_ir001.configured_port') as configured, patch('serial.Serial') as serial:
             Controller('COM20')
             configured.assert_not_called()
             self.assertEqual(serial.call_args.args[0],'COM20')

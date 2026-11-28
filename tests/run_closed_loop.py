@@ -17,11 +17,14 @@ from urllib.request import Request,build_opener,HTTPCookieProcessor,urlopen
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from platform_config import load_settings
-from policy_manager import TEMPLATE
+from sensor_platform.platform_config import load_settings
+from sensor_platform.policy_manager import TEMPLATE
 
 def main():
     cfg=deepcopy(load_settings())
+    cfg["sensor_mode"]=cfg["ac_mode"]="simulation"
+    cfg["cx_ir001"]["enabled"]=False
+    cfg["fan_speed"]["enabled"]=False
     for key,port in [('sensors',11502),('ac',11503),('api',18765),('web',13000)]:cfg[key]['port']=port
     cfg['web']['host']='127.0.0.1'
     cfg['sampling_interval']=.3;cfg['control_interval']=.6
@@ -44,7 +47,7 @@ def main():
         checks.append(name);print('PASS',name,flush=True)
     try:
         with log_path.open('w',encoding='utf-8') as log:
-            children.append(subprocess.Popen([sys.executable,'-u',str(ROOT/'platform_service.py'),'--config','runtime/e2e_settings.json'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT))
+            children.append(subprocess.Popen([sys.executable,'-u','-m','sensor_platform.platform_service','--config','runtime/e2e_settings.json'],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT))
             children.append(subprocess.Popen(['node',str(ROOT/'web/server.js')],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0))
             for _ in range(100):
                 try:

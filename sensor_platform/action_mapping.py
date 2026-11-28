@@ -2,7 +2,7 @@
 from dataclasses import asdict, dataclass
 import json
 import math
-from platform_config import local_path
+from sensor_platform.platform_config import local_path
 
 @dataclass(frozen=True)
 class Action:

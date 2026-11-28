@@ -9,24 +9,24 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import config
-from ac_simulator import build_ac_context
-from action_mapping import Action,ActionMapping
-from action_logger import ActionLogger
-from alignment import align_rows
-from control_manager import ControlManager
+from sensor_platform import config
+from sensor_platform.ac_simulator import build_ac_context
+from sensor_platform.action_mapping import Action,ActionMapping
+from sensor_platform.action_logger import ActionLogger
+from sensor_platform.alignment import align_rows
+from sensor_platform.control_manager import ControlManager
 from controllers import RBCController,PIDController,MPCController,DRLController
 from controllers.base_controller import ControlInput
-from data_parser import decode_value
-from data_storage import CsvStorage
-from platform_config import ROOT,load_settings,utcnow,validate_settings
-from policy_manager import PolicyManager,TEMPLATE,run_restricted
-from policy_worker import validate
-from polling import build_read_plan
-from room_environment import RoomEnvironment
-from safety_manager import SafetyManager
-from sensor_simulator import build_context,update_registers
-from signal_generator import SignalGenerator,encode_registers
+from sensor_platform.data_parser import decode_value
+from sensor_platform.data_storage import CsvStorage
+from sensor_platform.platform_config import ROOT,load_settings,utcnow,validate_settings
+from sensor_platform.policy_manager import PolicyManager,TEMPLATE,run_restricted
+from sensor_platform.policy_worker import validate
+from sensor_platform.polling import build_read_plan
+from sensor_platform.room_environment import RoomEnvironment
+from sensor_platform.safety_manager import SafetyManager
+from sensor_platform.sensor_simulator import build_context,update_registers
+from sensor_platform.signal_generator import SignalGenerator,encode_registers
 
 class CoreTests(unittest.TestCase):
     def setUp(self):
@@ -140,7 +140,7 @@ class CoreTests(unittest.TestCase):
 
     def test_policy_timeout(self):
         import subprocess
-        with patch('policy_manager.subprocess.run',side_effect=subprocess.TimeoutExpired('worker',.01)):
+        with patch('sensor_platform.policy_manager.subprocess.run',side_effect=subprocess.TimeoutExpired('worker',.01)):
             with self.assertRaisesRegex(ValueError,'timeout'): run_restricted(TEMPLATE,{},.01)
 
     def test_communication_failure_preserves_current_and_logs(self):
@@ -184,7 +184,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(stale['temperature__Sensor_01__quality'],'stale')
 
     def test_csv_legacy_columns_and_read_times(self):
-        from data_parser import Reading
+        from sensor_platform.data_parser import Reading
         s=CsvStorage(self.path,config.MEASUREMENTS);t=utcnow()
         s.append_cycle(t,[Reading(p,None if i==0 else 0,t+timedelta(microseconds=i),'timeout' if i==0 else 'ok') for i,p in enumerate(config.MEASUREMENTS)])
         with (s.run_dir/'temperature.csv').open(encoding='utf-8') as f:
@@ -200,7 +200,7 @@ class CoreTests(unittest.TestCase):
 
     def test_actual_tcp_failure_is_not_effective_action(self):
         import socket
-        from ac_driver import ACDriver
+        from sensor_platform.ac_driver import ACDriver
         with socket.socket() as reservation:
             reservation.bind(('127.0.0.1',0))
             cfg=deepcopy(self.cfg);cfg['ac']['port']=reservation.getsockname()[1]

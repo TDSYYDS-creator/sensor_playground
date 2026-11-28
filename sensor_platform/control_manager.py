@@ -2,9 +2,9 @@
 from dataclasses import asdict
 import threading
 import time
-from action_mapping import Action
+from sensor_platform.action_mapping import Action
 from controllers.base_controller import ControlInput
-from platform_config import utcnow
+from sensor_platform.platform_config import utcnow
 
 class ControlManager:
     def __init__(self,driver,safety,policies,logger,environment=None):

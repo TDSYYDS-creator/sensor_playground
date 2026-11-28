@@ -13,25 +13,25 @@ import threading
 import time
 from urllib.parse import urlparse, parse_qs
 from pymodbus.server import ModbusTcpServer
-import config
-from ac_driver import ACDriver
-from ac_control.web_control import WebACControl
-from rs485_bus import SharedBus
-from fan_speed.sensor import FanSpeedSensor
-from ac_simulator import build_ac_context
-from action_mapping import ActionMapping
-from action_logger import ActionLogger
-from alignment import build_dataset, read_csv
-from control_manager import ControlManager
-from data_storage import CsvStorage, MEASUREMENT_FILES
-from modbus_client import ModbusClient
-from platform_config import ROOT, load_settings, positive, utcnow
-from policy_manager import PolicyManager, TEMPLATE
-from polling import build_read_plan, poll_once
-from room_environment import RoomEnvironment
-from safety_manager import SafetyManager
-from sensor_simulator import build_context, update_registers
-from signal_generator import SignalGenerator
+from sensor_platform import config
+from sensor_platform.ac_driver import ACDriver
+from sensor_platform.ac_control.web_control import WebACControl
+from sensor_platform.rs485_bus import SharedBus
+from sensor_platform.fan_speed.sensor import FanSpeedSensor
+from sensor_platform.ac_simulator import build_ac_context
+from sensor_platform.action_mapping import ActionMapping
+from sensor_platform.action_logger import ActionLogger
+from sensor_platform.alignment import build_dataset, read_csv
+from sensor_platform.control_manager import ControlManager
+from sensor_platform.data_storage import CsvStorage, MEASUREMENT_FILES
+from sensor_platform.modbus_client import ModbusClient
+from sensor_platform.platform_config import ROOT, load_settings, positive, utcnow
+from sensor_platform.policy_manager import PolicyManager, TEMPLATE
+from sensor_platform.polling import build_read_plan, poll_once
+from sensor_platform.room_environment import RoomEnvironment
+from sensor_platform.safety_manager import SafetyManager
+from sensor_platform.sensor_simulator import build_context, update_registers
+from sensor_platform.signal_generator import SignalGenerator
 
 CSV_FILES=set(MEASUREMENT_FILES.values())|{"fan_speed_raw.csv","readings.csv","actions.csv","control_events.csv","aligned_dataset.csv"}
 
@@ -297,11 +297,12 @@ async def serve(cfg):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--config",default="settings.json")
+    parser.add_argument("--config",default="configs/settings.json")
     args=parser.parse_args()
     config.log_dir.mkdir(exist_ok=True)
     logging.basicConfig(filename=config.log_dir/"platform.log",encoding="utf-8",level=logging.INFO)
     try: asyncio.run(serve(load_settings(args.config)))
     except KeyboardInterrupt: pass
 
-if __name__=="__main__": main()
+if __name__=="__main__": 
+    main()

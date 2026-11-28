@@ -6,7 +6,7 @@ import math
 import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 
 def utcnow():
     return datetime.now(timezone.utc)
@@ -18,7 +18,7 @@ def local_path(value):
     return path
 
 def load_settings(path=None):
-    cfg = json.loads(local_path(path or "settings.json").read_text(encoding="utf-8"))
+    cfg = json.loads(local_path(path or "configs/settings.json").read_text(encoding="utf-8"))
     validate_settings(cfg)
     return cfg
 

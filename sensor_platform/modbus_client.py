@@ -5,7 +5,7 @@ import logging
 from pymodbus.client import ModbusSerialClient, ModbusTcpClient
 from pymodbus.exceptions import ConnectionException, ModbusException, ModbusIOException
 
-import config
+from sensor_platform import config
 
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ class ModbusClient:
                 raise ValueError("Simulation TCP must use loopback")
             self.client = ModbusTcpClient(address["host"], port=address["port"], **options)
         elif mode == "RTU":
-            from platform_config import hardware_gate, load_settings
+            from sensor_platform.platform_config import hardware_gate, load_settings
             hardware_gate(settings or load_settings())
             self.client = ModbusSerialClient(
                 config.serial_port,

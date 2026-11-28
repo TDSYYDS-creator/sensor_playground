@@ -3,7 +3,7 @@ import csv
 import json
 import threading
 import uuid
-from platform_config import utcnow
+from sensor_platform.platform_config import utcnow
 
 ACTION_COLUMNS = ["action_id","requested_timestamp","sent_timestamp","acknowledged_timestamp","effective_timestamp","T_set","fan_level","ac_on","ac_mode","control_policy","policy_version","control_source","infrared_code_id","register_address","communication_success","execution_status","simulation_mode","execution_verified","error"]
 EVENT_COLUMNS = ["timestamp","event","details","simulation_mode"]

@@ -1,7 +1,7 @@
 """One physical serial owner; a lock covers the entire request and reply."""
 import threading
 import time
-from ac_control.cx_ir001 import Controller
+from sensor_platform.ac_control.cx_ir001 import Controller
 
 
 class SharedBus:

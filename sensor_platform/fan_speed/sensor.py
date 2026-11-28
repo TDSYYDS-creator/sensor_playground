@@ -2,7 +2,7 @@ import csv
 import threading
 import time
 from datetime import datetime, timezone
-
+import math
 
 class FanSpeedSensor:
     def __init__(self, bus, cfg, folder):
@@ -28,6 +28,17 @@ class FanSpeedSensor:
                 row.update(value=round(row['raw']*self.cfg['scale'], 1), unit='m/s', quality='ok')
         except (OSError, ValueError, RuntimeError) as exc:
             row['error'] = str(exc)
+        
+        # 无有效风速时按 0 保存，保留 quality 和 error 以区分故障与真实零风速。
+        if (
+            row['quality'] != 'ok'
+            or row['value'] is None
+            or not math.isfinite(row['value'])
+        ):
+            row['value'] = 0.0
+
+        row['unit'] = 'm/s'
+
         row.update(tx=self.device.last_tx.hex(' ').upper(), rx=self.device.last_rx.hex(' ').upper())
         with self.lock:
             self.last, self.updated = row, time.monotonic()

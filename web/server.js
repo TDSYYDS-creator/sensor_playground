@@ -7,7 +7,7 @@ const crypto=require('node:crypto');
 const {contentSecurityPolicy}=require('./security');
 const {UserStore,AuthLimiter,AuthError,publicUser}=require('./auth');
 const root=path.resolve(__dirname,'..');
-const cfg=JSON.parse(fs.readFileSync(path.resolve(root,process.env.PLAYGROUND_CONFIG||'settings.json'),'utf8'));
+const cfg=JSON.parse(fs.readFileSync(path.resolve(root,process.env.PLAYGROUND_CONFIG||'configs/settings.json'),'utf8'));
 const apiToken=process.env.PLAYGROUND_API_TOKEN;
 if(!apiToken)throw new Error('Start with launch.py to supply the private API credential');
 const userFile=path.resolve(root,process.env.PLAYGROUND_USER_STORE||cfg.web.user_store||'data/auth/users.json');

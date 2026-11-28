@@ -56,7 +56,7 @@ def crc16(data):
 
 def configured_port():
     """Resolve relative to this module, never the caller's working directory."""
-    path = Path(__file__).resolve().parents[1] / "settings.json"
+    path = Path(__file__).resolve().parents[2] / "configs/settings.json"
     cfg = json.loads(path.read_text(encoding="utf-8"))
     port = cfg.get("cx_ir001", {}).get("port")
     if not isinstance(port, str) or not port.strip():

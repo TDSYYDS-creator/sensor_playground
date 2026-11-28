@@ -4,25 +4,25 @@
 
 | 文件 | 增量修改 |
 | --- | --- |
-| signal_generator.py | 可注入共享 RoomEnvironment，保留原编码与独立随机仿真 |
-| sensor_simulator.py | 复用原从站/多通道构建及更新逻辑；独立入口限制回环地址 |
-| modbus_client.py | 可注入统一配置；RTU 创建前强制硬件门禁 |
-| polling.py | 实际读取与周期时间统一 UTC，区分数据模拟/硬件标签 |
-| data_storage.py | 保持宽表列与历史目录；新增 run.json、明细 SimulationMode |
-| visualization.ipynb | 保留原五类图，追加八行闭环图与跨策略比较 |
+| sensor_platform/signal_generator.py | 可注入共享 RoomEnvironment，保留原编码与独立随机仿真 |
+| sensor_platform/sensor_simulator.py | 复用原从站/多通道构建及更新逻辑；独立入口限制回环地址 |
+| sensor_platform/modbus_client.py | 可注入统一配置；RTU 创建前强制硬件门禁 |
+| sensor_platform/polling.py | 实际读取与周期时间统一 UTC，区分数据模拟/硬件标签 |
+| sensor_platform/data_storage.py | 保持宽表列与历史目录；新增 run.json、明细 SimulationMode |
+| analysis/visualization.ipynb | 保留原五类图，追加八行闭环图与跨策略比较 |
 | requirements.txt | 补充 Notebook 执行/导出依赖 nbconvert |
 | README.md | 新增完整启动、配置、架构、网页、协议边界与测试指南，保留原采集参考 |
 
-`config.py`、`data_parser.py` 与原有两批历史 CSV 保持不变。本目录原先无 Git 元数据，未执行提交操作。
+`sensor_platform/config.py`、`sensor_platform/data_parser.py` 与原有两批历史 CSV 保持不变。本目录原先无 Git 元数据，未执行提交操作。
 
 ## 2. 新文件
 
-- 配置/协议：settings.json、platform_config.py、firmware/known29.json、action_mapping.py、PROTOCOL_REVIEW.md。
-- 虚拟物理与通信：room_environment.py、ac_simulator.py、ac_driver.py。
-- 控制：controllers/base/manual/rbc/pid/mpc/drl_controller.py、control_manager.py、safety_manager.py。
-- 策略：policy_manager.py、policy_worker.py、examples/cooling_policy.py、examples/cooling_policy.json。
-- 数据：action_logger.py、alignment.py、analysis_plots.py。
-- 服务与界面：platform_service.py、web/server.js、web/package.json、web/public/index.html/app.js/style.css。
+- 配置/协议：configs/settings.json、sensor_platform/platform_config.py、firmware/known29.json、sensor_platform/action_mapping.py、PROTOCOL_REVIEW.md。
+- 虚拟物理与通信：sensor_platform/room_environment.py、sensor_platform/ac_simulator.py、sensor_platform/ac_driver.py。
+- 控制：controllers/base/manual/rbc/pid/mpc/drl_controller.py、sensor_platform/control_manager.py、sensor_platform/safety_manager.py。
+- 策略：sensor_platform/policy_manager.py、sensor_platform/policy_worker.py、examples/cooling_policy.py、examples/cooling_policy.json。
+- 数据：sensor_platform/action_logger.py、sensor_platform/alignment.py、analysis/analysis_plots.py。
+- 服务与界面：sensor_platform/platform_service.py、web/server.js、web/package.json、web/public/index.html/app.js/style.css。
 - 运行：launch.py、stop.py、start.ps1、stop.ps1、.gitignore。
 - 验证：tests/test_platform.py、tests/run_closed_loop.py、IMPLEMENTATION_PLAN.md、本说明。
 
@@ -78,7 +78,7 @@ role 字段为后续权限系统预留。默认 API 和 Modbus 均只监听 loop
 失败/异常/过期值为空并附质量，不伪造 0。模拟标签在 run.json、明细及新表中声明，原宽表格式兼容。
 网页数据页可选择旧实验、查看/下载 CSV；对当前实验可重建对齐数据。
 
-visualization.ipynb 的 13 个单元已全部执行，验证副本为 runtime/visualization_verified.ipynb。
+analysis/visualization.ipynb 的 13 个单元已全部执行，验证副本为 runtime/visualization_verified.ipynb。
 导出图为 runtime/closed_loop_experiment.png，八行共享 UTC 时间轴，包括阶梯设定点、风档和策略。
 比较仅为给定工况统计，正式算法比较需固定初始条件、扰动和实验时长。
 
@@ -106,7 +106,7 @@ visualization.ipynb 的 13 个单元已全部执行，验证副本为 runtime/vi
 
 参考 PROTOCOL_REVIEW.md，已核对用户补充的 V3.9 手册，记录了版本条件和表格笔误。
 在独立固件映射中确认机型、29/60码容量、发射写入值（手册仅示例学习写1）、功能关闭方式和学习码。
-修改 settings.json 的 ac 串口/Slave/4800 8N1 等，传感器仍用 config.py 的串口与 MEASUREMENTS；使用单独空调USB-RS485转换器。
+修改 configs/settings.json 的 ac 串口/Slave/4800 8N1 等，传感器仍用 sensor_platform/config.py 的串口与 MEASUREMENTS；使用单独空调USB-RS485转换器。
 重新审核 safety、温度/风档动作空间、服务器功率范围和独立报警。
 完成全部人工确认、固件 verified_for_hardware、hardware 四项开关及显式环境授权后才允许创建真实串口驱动。
 真实红外应答只能记 assumed_executed、execution_verified=false，不能视为已验证执行。

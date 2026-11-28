@@ -4,8 +4,8 @@ import math
 import random
 import struct
 
-import config
-from data_parser import reorder_register_bytes
+from sensor_platform import config
+from sensor_platform.data_parser import reorder_register_bytes
 
 
 class SignalGenerator:

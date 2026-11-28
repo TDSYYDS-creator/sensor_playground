@@ -1,6 +1,6 @@
 import json
 from urllib.request import Request, urlopen
-from platform_config import ROOT
+from sensor_platform.platform_config import ROOT
 
 if __name__ == "__main__":
     path = ROOT / "runtime" / "session.json"

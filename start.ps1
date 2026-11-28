@@ -1,4 +1,4 @@
-param([string]$Config = "settings.json")
+param([string]$Config = "configs/settings.json")
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 $ProjectPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"

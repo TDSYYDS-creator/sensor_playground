@@ -9,11 +9,11 @@ import subprocess
 import sys
 import threading
 import uuid
-from action_mapping import Action
+from sensor_platform.action_mapping import Action
 from controllers import ManualController,RBCController,PIDController,MPCController,DRLController
-from platform_config import ROOT, utcnow
-from policy_worker import validate
-from room_environment import RoomEnvironment
+from sensor_platform.platform_config import ROOT, utcnow
+from sensor_platform.policy_worker import validate
+from sensor_platform.room_environment import RoomEnvironment
 
 BUILTINS={"Manual":ManualController,"RBC":RBCController,"PID":PIDController,"MPC":MPCController,"DRL":DRLController}
 TEMPLATE='''def decide(context):
@@ -26,7 +26,7 @@ TEMPLATE='''def decide(context):
 def run_restricted(source, context, timeout=2):
     env={k:v for k,v in os.environ.items() if k in ("SystemRoot","WINDIR")}
     try:
-        run=subprocess.run([sys.executable,"-I",str(ROOT/"policy_worker.py")],input=json.dumps({"source":source,"context":context},allow_nan=False),text=True,capture_output=True,timeout=timeout,env=env,cwd=ROOT,encoding="utf-8")
+        run=subprocess.run([sys.executable,"-I",str(ROOT/"sensor_platform"/"policy_worker.py")],input=json.dumps({"source":source,"context":context},allow_nan=False),text=True,capture_output=True,timeout=timeout,env=env,cwd=ROOT,encoding="utf-8")
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Policy execution timeout") from exc
     try: result=json.loads(run.stdout)

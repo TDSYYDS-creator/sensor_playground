@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
-from ac_control.web_control import WebACControl
-from platform_service import Runtime
+from sensor_platform.ac_control.web_control import WebACControl
+from sensor_platform.platform_service import Runtime
 
 
 class Tests(unittest.TestCase):

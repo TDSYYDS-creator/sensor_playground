@@ -7,10 +7,10 @@ import logging
 import math
 import time
 
-import config
-from data_parser import Reading, parse_reading
-from data_storage import CsvStorage
-from modbus_client import ModbusClient, ReadError
+from sensor_platform import config
+from sensor_platform.data_parser import Reading, parse_reading
+from sensor_platform.data_storage import CsvStorage
+from sensor_platform.modbus_client import ModbusClient, ReadError
 
 
 logger = logging.getLogger(__name__)

@@ -5,7 +5,7 @@ param(
     [string]$Mode = 'Status'
 )
 $ErrorActionPreference = 'Stop'
-$statePath = Join-Path $PSScriptRoot 'runtime\campus-access-state.json'
+$statePath = Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime\campus-access-state.json'
 $prefix = '10.180.0.0/16'
 $gateway = '10.180.0.1'
 
@@ -109,7 +109,7 @@ try {
             -NextHop $item.Hop -RouteMetric $item.Metric -PolicyStore ActiveStore | Out-Null
     }
     Write-Host 'Enabled for 10.180.0.0/16. Routes expire on reboot; other client networks are unchanged.'
-    Write-Host 'Test from another device. Undo with: .\campus-access.ps1 -Mode Disable'
+    Write-Host 'Test from another device. Undo with: .\scripts\campus-access.ps1 -Mode Disable'
 } catch {
     $originalError = $_
     try {

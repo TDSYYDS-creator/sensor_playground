@@ -54,7 +54,7 @@ async function main() {
   try {
     const apiPort=await listen(api);
     const reservation=http.createServer(); const port=await listen(reservation); await close(reservation);
-    const cfg=JSON.parse(fs.readFileSync(path.join(root,'settings.json'),'utf8'));
+    const cfg=JSON.parse(fs.readFileSync(path.join(root,'configs/settings.json'),'utf8'));
     cfg.api={host:'127.0.0.1',port:apiPort};
     cfg.web={...cfg.web,host:'127.0.0.1',port,trusted_proxy_origins:[origin]};
     fs.writeFileSync(configFile,JSON.stringify(cfg));

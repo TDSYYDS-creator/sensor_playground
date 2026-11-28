@@ -5,7 +5,7 @@ from datetime import datetime
 import math
 import struct
 
-import config
+from sensor_platform import config
 
 
 @dataclass(frozen=True)

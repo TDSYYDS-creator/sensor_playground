@@ -1,6 +1,6 @@
 """Independent safety layer, checked for every source including manual control."""
 import time
-from action_mapping import Action
+from sensor_platform.action_mapping import Action
 
 class SafetyManager:
     def __init__(self, cfg, mapping):

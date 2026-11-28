@@ -4,9 +4,9 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 from pathlib import Path
-from rs485_bus import SharedBus
-from fan_speed.sensor import FanSpeedSensor
-from ac_control.cx_ir001 import Controller, crc16
+from sensor_platform.rs485_bus import SharedBus
+from sensor_platform.fan_speed.sensor import FanSpeedSensor
+from sensor_platform.ac_control.cx_ir001 import Controller, crc16
 
 
 class Fake:
@@ -57,7 +57,7 @@ class Tests(unittest.TestCase):
 
     def test_transaction_gap(self):
         bus=SharedBus({'port':'COM7','baudrate':9600},Fake)
-        with patch('rs485_bus.time.monotonic',return_value=10), patch('rs485_bus.time.sleep') as sleep:
+        with patch('sensor_platform.rs485_bus.time.monotonic',return_value=10), patch('sensor_platform.rs485_bus.time.sleep') as sleep:
             bus.last_finished=10
             bus.device(1).read_register(0)
             sleep.assert_any_call(0.25)
