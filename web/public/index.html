@@ -9,6 +9,7 @@
   </head>
   <body>
     <div id="login" class="login">
+
       <form id="loginForm" class="panel" method="post">
         <span class="eyebrow">SENSOR PLAYGROUND</span>
         <h1>机房闭环实验室</h1>
@@ -31,16 +32,18 @@
         <p id="loginScriptStatus" role="status">页面正在初始化（尚未登录），完成后登录按钮会启用。</p>
         <button id="changePasswordFromLogin" type="button" class="secondary">自愿修改密码</button>
         <p id="loginError" role="alert"></p>
+
       </form>
     </div>
     <div id="shell" hidden>
+
       <aside>
         <!-- <div class="brand"><b>◈</b> SENSOR<br><span>PLAYGROUND</span></div>
         <div class="tag">Experiments · 实验</div> -->
 
         <div class="brand">
-            <b>◈</b> Data Center LAB<br>
-            <span>MONITOR · CONTROL</span>
+          <b>◈</b> Data Center LAB<br>
+          <span>MONITOR · CONTROL</span>
         </div>
         <br>
 
@@ -49,6 +52,7 @@
           <button data-page="hvac">02　空调控制</button>
           <button data-page="policy">03　策略管理</button>
           <button data-page="data">04　数据与动作</button>
+
         </nav>
         <div class="aside-foot">
           38 个物理设备 · 48 个测点
@@ -62,14 +66,18 @@
           <br>
           <button id="logout" class="quiet">退出登录</button>
         </div>
+
       </aside>
+
       <main>
+
         <header>
           <div>
             <span class="eyebrow">CLOSED-LOOP CONTROL LAB</span>
             <h1 id="pageTitle">实时监测</h1>
           </div>
           <div><span id="connection" class="status">连接中</span><small id="clock"></small></div>
+
         </header>
         <div id="notice" role="status" hidden></div>
 
@@ -78,12 +86,16 @@
             <h2>机房运行概览</h2>
             <span id="runLabel" hidden></span>
           </div>
+
           <section class="twin-panel" aria-label="机房三维视图">
             <div class="twin-toolbar"><h3>3D 数字孪生</h3><div class="twin-actions"><button type="button" data-twin-view="overview">全景</button><button type="button" data-twin-view="front">入口视角</button><button type="button" data-twin-view="rear">背面</button><button type="button" data-twin-view="top">俯视</button></div></div>
             <div class="twin-body"><div id="twinViewport" class="twin-viewport"></div><div class="twin-sidebar"><strong>场景显示</strong><label><input type="checkbox" data-twin-layer="Building" checked>玻璃围护与地面</label><label><input type="checkbox" data-twin-layer="Equipment" checked>设备</label><hr><strong>选中对象</strong><select id="twinDevice" disabled aria-label="&#36873;&#25321;&#35774;&#22791;"><option value="">&#36873;&#25321;&#35774;&#22791;</option></select><button id="twinFocus" type="button" disabled>&#32858;&#28966;&#35774;&#22791;</button><p id="twinDetails" class="muted"></p><p id="twinSelection">点击模型中的设备</p><p class="muted">三维结构展示；实时读数见下方仪表盘。</p></div></div>
             <p id="twinStatus" class="twin-status" role="status">等待三维视图初始化…</p>
+
           </section>
+
           <div id="metrics" class="metrics"></div>
+
           <div class="panel">
             <div class="section-heading">
               <h2>温度与控制响应</h2>
@@ -102,8 +114,10 @@
             <canvas id="liveChart" height="260"></canvas>
             <p class="muted">曲线来自实际轮询观测；控制动作以零阶保持生效。历史实验在“数据与动作”页查看。</p>
           </div>
+
           <div class="panel">
             <h2>设备与通信状态</h2>
+
             <div class="table-wrap">
               <table>
                 <thead>
@@ -120,10 +134,13 @@
               </table>
             </div>
           </div>
+
         </section>
 
         <section id="hvac" class="page" hidden>
+
           <div class="two-col">
+
             <div class="panel">
               <span class="eyebrow">MANUAL OVERRIDE</span>
               <h2>空调手动控制</h2>
@@ -132,7 +149,7 @@
                 <p id="cxTarget"></p>
                 <!-- <p class="muted">这里只控制真实空调；监测数据当前为模拟数据。按钮每次发送一项指令。学习风速信号可能同时改变学习时的温度、模式和开关。</p> -->
                 <!-- 这里有bug，设置gap间隔不太行 -->
-                <div class="row" style="display: flex; gap: 48px;"> 
+                <div class="row" style="display: flex; gap: 48px;">
                   <button type="button" data-cx="power" data-value="on">开机</button>
                   <button type="button" data-cx="power" data-value="off">关机</button>
                 </div>
@@ -188,8 +205,10 @@
                   <select id="fan"></select>
                 </label>
                 <button>接管并发送指令</button>
+
               </form>
             </div>
+
             <div class="panel">
               <span class="eyebrow">POLICY SCHEDULER</span>
               <h2>自动控制</h2>
@@ -205,19 +224,23 @@
                 </label>
                 <label class="inline">启用自动控制<input id="automatic" type="checkbox"></label>
                 <button>应用控制策略</button>
+
               </form>
 
               <form id="intervalForm" class="divider">
                 <label>采集周期 / 秒<input id="samplingInterval" type="number" min="0.1" step="0.1" required></label>
                 <label>控制周期 / 秒<input id="controlInterval" type="number" min="0.1" step="0.1" required></label>
                 <button class="secondary">更新周期</button>
+
               </form>
             </div>
           </div>
+
           <div class="panel">
             <h2>当前控制状态</h2>
             <dl id="controlStatus"></dl>
           </div>
+
           <div class="panel">
             <h2>虚拟扰动实验</h2>
 
@@ -226,11 +249,14 @@
               <label>室外温度 °C<input id="outdoor" type="number" value="33" min="0" max="60"></label>
               <label class="inline">开门<input id="doorOpen" type="checkbox"></label>
               <button class="secondary">更新虚拟负荷</button>
+
             </form>
           </div>
+
         </section>
 
         <section id="policy" class="page" hidden>
+
           <div class="panel">
             <div class="section-heading">
               <div>
@@ -262,6 +288,7 @@
             <button id="savePolicy">验证并保存新版本</button>
             <p id="validationReport" class="muted"></p>
           </div>
+
           <div class="panel">
             <h2>部署与回滚</h2>
             <p class="muted">旧版本永久保留。部署选中的旧版本即可回滚；部署后到“空调控制”页选择策略并启用。</p>
@@ -276,9 +303,11 @@
             </div>
             <div id="policyCatalog" class="catalog"></div>
           </div>
+
         </section>
 
         <section id="data" class="page" hidden>
+
           <div class="panel">
             <span class="eyebrow">UTC · BACKWARD AS-OF · ZERO-ORDER HOLD</span>
             <h2>传感器与控制动作历史</h2>
@@ -314,17 +343,21 @@
               </label>
               <canvas id="historyChart" height="240"></canvas>
             </div>
+
             <div class="table-wrap">
               <table id="historyTable"></table>
             </div>
           </div>
+
         </section>
 
         <!-- <footer>虚拟实验参数 · 请在实物部署前重新审核协议、红外映射与保护阈值。</footer> -->
+
       </main>
     </div>
 
     <dialog id="passwordDialog" class="account-dialog">
+
       <form id="passwordForm" method="post">
         <span class="eyebrow">YOUR ACCOUNT</span>
         <h2>自愿修改密码</h2>
@@ -339,13 +372,16 @@
           <button id="passwordCancel" type="button" class="secondary">取消</button>
         </div>
         <p id="passwordMessage" role="status"></p>
+
       </form>
+
     </dialog>
 
     <dialog id="accountDialog" class="account-dialog wide-dialog">
       <span class="eyebrow">ADMINISTRATOR</span>
       <h2>账号管理</h2>
       <p class="muted">九位成员均可控制空调和部署策略。这里仅管理密码重置，不能查看任何人的原密码。</p>
+
       <div class="table-wrap">
         <table>
           <thead>
@@ -374,12 +410,14 @@
           <p>临时密码仅本次显示，请交给本人。关闭窗口后不再展示。</p>
           <code id="temporaryPassword"></code>
         </div>
+
       </form>
       <button id="accountClose" class="secondary" type="button">关闭</button>
+
     </dialog>
     <script src="./bootstrap.js?v=20261119-users1"></script>
     <script src="./urls.js?v=20261119-users1"></script>
     <script src="./app.js?v=20261119-users1"></script>
-      <script src="./digital-twin.bundle.js?v=20261128-1" defer></script>
+    <script src="./digital-twin.bundle.js?v=20261128-1" defer></script>
   </body>
 </html>
