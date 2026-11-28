@@ -193,7 +193,7 @@ function renderStatus(s) {
 
   // 通知三维标签更新，不增加新的接口轮询。
   window.dispatchEvent(new Event('twin:telemetry'));
-  
+
   if (!$('windReading')) {
     const panel = document.createElement('div');
     panel.id = 'windReading';
@@ -352,7 +352,17 @@ function renderStatus(s) {
   $('metrics').innerHTML = m.map(([label, v, unit]) => `<article class="metric"><p>${label}</p><strong>${number(v, unit === 'W' || label === '门状态' ? 0 : 1)}</strong><small>${unit}</small></article>`).join('');
   $('connection').textContent = Object.keys(s.worker_errors).length ? '部分模块故障' : o.healthy ? '● 观测正常 · simulated' : '● 观测缺失 / 保护中';
   $('connection').className = 'status' + (o.healthy ? '' : ' error');
-  $('clock').textContent = new Date(o.timestamp).toLocaleString();
+  // 北京时间
+  $('clock').textContent = new Date(o.timestamp).toLocaleString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+});
   $('runLabel').textContent = '实验 ' + s.run;
   $('deviceRows').innerHTML = s.points.map(p => `<tr><td>${esc(p.sensor_id)} / ${p.slave_id}</td><td>${esc(p.measurement)}</td><td>${esc(p.location)}</td><td>${number(p.value, 2)} ${esc(p.unit)}</td><td class="${p.quality === 'ok' ? 'ok' : 'bad'}">${esc(p.quality)}</td><td>${new Date(p.read_at).toLocaleTimeString()}</td></tr>`).join('');
   if (!$('setpoint').options.length) {

@@ -122,8 +122,8 @@ function init() {
             .setFromObject(obj)
             .getSize(new THREE.Vector3());
 
-        details.textContent =
-            `模型包围尺寸：${size.x.toFixed(2)} × ${size.z.toFixed(2)} × ${size.y.toFixed(2)} m（X / Y / Z，含附属零件）`;
+        // details.textContent =
+        //     `模型包围尺寸：${size.x.toFixed(2)} × ${size.z.toFixed(2)} × ${size.y.toFixed(2)} m（X / Y / Z，含附属零件）`;
 
     }
 
