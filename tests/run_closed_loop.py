@@ -22,6 +22,7 @@ from sensor_platform.policy_manager import TEMPLATE
 
 def main():
     cfg=deepcopy(load_settings())
+    cfg['sensors']['profile']='site' if '--site' in sys.argv else 'legacy'
     cfg["sensor_mode"]=cfg["ac_mode"]="simulation"
     cfg["cx_ir001"]["enabled"]=False
     cfg["fan_speed"]["enabled"]=False
@@ -61,7 +62,14 @@ def main():
             check('Named member receives HVAC and policy-deployment permissions',member['username']=='TAN Disheng' and member['permissions']['control'] and member['permissions']['deploy'])
             time.sleep(.5)
             status=call('/status');run=status['run']
-            check('All 38 devices / 48 points polled over Modbus TCP',len(status['points'])==48 and len({p['sensor_id'] for p in status['points']})==38 and all(p['quality']=='ok' for p in status['points']))
+            if cfg['sensors']['profile']=='site':
+                check('Site registry exposes 51 points; only 19 configured readings are simulated',len(status['points'])==51 and sum(p['quality']=='ok' for p in status['points'])==19)
+                check('Unbound PT100 and unknown protocols remain empty',all(p['value'] is None for p in status['points'] if p['binding_status']!='ready'))
+                point_history=call('/history?file=readings.csv&sensor_id=DEV_19&measurement=temperature&column=DEV_19&limit=10')['rows']
+                check('Point history filters identity and measurement before limiting',bool(point_history) and all(r['SensorID']=='DEV_19' and r['Measurement']=='temperature' for r in point_history))
+                (runtime/'site_status_fixture.json').write_text(json.dumps(status,ensure_ascii=False),encoding='utf-8')
+            else:
+                check('All 38 devices / 48 points polled over Modbus TCP',len(status['points'])==48 and len({p['sensor_id'] for p in status['points']})==38 and all(p['quality']=='ok' for p in status['points']))
             action={'T_set':28,'fan_level':'Low','ac_on':True,'ac_mode':'cool'}
             response=call('/manual',{'action':action});check('Node manual command acknowledged and simulated AC verified',response['execution_status']=='simulated_verified')
             from pymodbus.client import ModbusTcpClient

@@ -223,3 +223,9 @@
 .twin-sensor-card[hidden] {
     display: none !important;
 }
+.twin-sensor-card button { pointer-events: auto; margin-top: 8px; padding: 4px 8px; font-size: 12px; }
+.twin-sensor-list { position: absolute; top: 12px; left: 12px; bottom: 12px; width: 190px; overflow-y: auto; pointer-events: auto; z-index: 2; }
+.twin-sensor-list[hidden] { display: none; }
+.twin-sensor-list .twin-sensor-card { position: relative; left: auto; top: auto; bottom: auto; transform: none; width: 178px; box-sizing: border-box; margin-bottom: 8px; }
+.twin-sensor-card.is-unavailable { border-color: #8396a1; background: rgba(35, 53, 64, 0.96); }
+@media (max-width: 600px) { .twin-sensor-list { width: 154px; } .twin-sensor-list .twin-sensor-card { width: 142px; } }

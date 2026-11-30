@@ -177,7 +177,7 @@
               </label>
             </div>
             <canvas id="liveChart" height="260"></canvas>
-            <p class="muted">曲线来自实际轮询观测；控制动作以零阶保持生效。历史实验在“数据与动作”页查看。</p>
+            <p class="muted">数据来源以状态栏的“模拟数据 / 实测数据”为准。待绑定或缺少协议的测点不生成读数，三维位置待确认的标签仅作示意。</p>
           </div>
 
           <div class="panel">
@@ -384,14 +384,14 @@
               <label>
                 数据文件
                 <select id="fileSelect">
-                  <option value="fan_speed_raw.csv">真实空调送风速度</option>
+                  <option value="velocity.csv">风速测点</option>
+                  <option value="fan_speed_raw.csv">旧版单点风速记录</option>
                   <option>actions.csv</option>
                   <option>readings.csv</option>
                   <option>aligned_dataset.csv</option>
                   <option>control_events.csv</option>
                   <option>temperature.csv</option>
                   <option>humidity.csv</option>
-                  <option>velocity.csv</option>
                   <option>power.csv</option>
                   <option>door.csv</option>
                 </select>

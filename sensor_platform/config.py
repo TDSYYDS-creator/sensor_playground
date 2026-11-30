@@ -42,6 +42,7 @@ register_formats = {
     "Int32": ("i", 2),
     "UInt32": ("I", 2),
     "Float32": ("f", 2),
+    "SignMagnitude16": ("H", 1),
 }
 
 
@@ -65,6 +66,8 @@ class Measurement:
     offset: float = 0.0
     enabled: bool = True
     noise_std: float | None = None
+    role: str = ""
+    invalid_raw_values: tuple[int, ...] = ()
 
     @property
     def column(self):

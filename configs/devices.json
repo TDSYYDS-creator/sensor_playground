@@ -1,0 +1,577 @@
+{
+  "version": 1,
+  "source": "地址.xlsx / Sheet1 (2)",
+  "direction_rule": "房间以前门向内看为准；设备左右以正面对设备为准。",
+  "module_assignment_source": "用户确认：8 路接贴片，16 路接棒状 PT100；逐通道对应尚未提供。",
+  "devices": [
+    {
+      "id": "DEV_01",
+      "address": 1,
+      "name": "空调红外控制",
+      "kind": "control",
+      "protocol": null,
+      "role": "",
+      "source_row": 3,
+      "installed": true,
+      "enabled": true
+    },
+    {
+      "id": "DEV_02",
+      "address": 2,
+      "name": "服务器出风左",
+      "kind": "sensor",
+      "protocol": "rs_fs_v3_6",
+      "role": "server_outlet_velocity",
+      "source_row": 4,
+      "installed": true,
+      "enabled": true
+    },
+    {
+      "id": "DEV_03",
+      "address": 3,
+      "name": "服务器出风左中",
+      "kind": "sensor",
+      "protocol": "rs_fs_v3_6",
+      "role": "server_outlet_velocity",
+      "source_row": 5,
+      "installed": true,
+      "enabled": true
+    },
+    {
+      "id": "DEV_04",
+      "address": 4,
+      "name": "服务器出风右中",
+      "kind": "sensor",
+      "protocol": "rs_fs_v3_6",
+      "role": "server_outlet_velocity",
+      "source_row": 6,
+      "installed": false,
+      "enabled": true
+    },
+    {
+      "id": "DEV_05",
+      "address": 5,
+      "name": "服务器出风右",
+      "kind": "sensor",
+      "protocol": "rs_fs_v3_6",
+      "role": "server_outlet_velocity",
+      "source_row": 7,
+      "installed": false,
+      "enabled": true
+    },
+    {
+      "id": "DEV_06",
+      "address": 6,
+      "name": "服务器进风左",
+      "kind": "sensor",
+      "protocol": "rs_fs_v3_6",
+      "role": "server_inlet_velocity",
+      "source_row": 8,
+      "installed": false,
+      "enabled": true
+    },
+    {
+      "id": "DEV_07",
+      "address": 7,
+      "name": "服务器进风右",
+      "kind": "sensor",
+      "protocol": "rs_fs_v3_6",
+      "role": "server_inlet_velocity",
+      "source_row": 9,
+      "installed": false,
+      "enabled": true
+    },
+    {
+      "id": "DEV_08",
+      "address": 8,
+      "name": "空调风速传感器",
+      "kind": "sensor",
+      "protocol": "rs_fs_v3_6",
+      "role": "supply_velocity",
+      "source_row": 10,
+      "installed": false,
+      "enabled": true,
+      "twin": {
+        "objectName": "Air_Conditioner_01",
+        "position": [
+          1.04,
+          0.15,
+          0.5
+        ],
+        "confirmed": false
+      }
+    },
+    {
+      "id": "DEV_09",
+      "address": 9,
+      "name": "空调功率",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "ac_power",
+      "source_row": 11,
+      "installed": false,
+      "enabled": true,
+      "measurement": "power",
+      "unit": "W"
+    },
+    {
+      "id": "DEV_10",
+      "address": 10,
+      "name": "服务器功率左",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "server_power",
+      "source_row": 12,
+      "installed": false,
+      "enabled": true,
+      "measurement": "power",
+      "unit": "W"
+    },
+    {
+      "id": "DEV_11",
+      "address": 11,
+      "name": "服务器功率左中",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "server_power",
+      "source_row": 13,
+      "installed": false,
+      "enabled": true,
+      "measurement": "power",
+      "unit": "W"
+    },
+    {
+      "id": "DEV_12",
+      "address": 12,
+      "name": "服务器功率右中",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "server_power",
+      "source_row": 14,
+      "installed": false,
+      "enabled": true,
+      "measurement": "power",
+      "unit": "W"
+    },
+    {
+      "id": "DEV_13",
+      "address": 13,
+      "name": "服务器功率右",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "server_power",
+      "source_row": 15,
+      "installed": false,
+      "enabled": true,
+      "measurement": "power",
+      "unit": "W"
+    },
+    {
+      "id": "DEV_14",
+      "address": 14,
+      "name": "备用服务器 1",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "reserve_power",
+      "source_row": 16,
+      "installed": false,
+      "enabled": true,
+      "measurement": "power",
+      "unit": "W"
+    },
+    {
+      "id": "DEV_15",
+      "address": 15,
+      "name": "备用服务器 2",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "reserve_power",
+      "source_row": 17,
+      "installed": false,
+      "enabled": true,
+      "measurement": "power",
+      "unit": "W"
+    },
+    {
+      "id": "DEV_16",
+      "address": 16,
+      "name": "备用服务器 3",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "reserve_power",
+      "source_row": 18,
+      "installed": false,
+      "enabled": true,
+      "measurement": "power",
+      "unit": "W"
+    },
+    {
+      "id": "DEV_17",
+      "address": 17,
+      "name": "备用服务器 4",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "reserve_power",
+      "source_row": 19,
+      "installed": false,
+      "enabled": true,
+      "measurement": "power",
+      "unit": "W"
+    },
+    {
+      "id": "DEV_18",
+      "address": 18,
+      "name": "门磁开关",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "door",
+      "source_row": 20,
+      "installed": true,
+      "enabled": true,
+      "measurement": "door",
+      "unit": "0关/1开"
+    },
+    {
+      "id": "DEV_19",
+      "address": 19,
+      "name": "房间外",
+      "kind": "sensor",
+      "protocol": "rs_ws_v3",
+      "role": "outdoor",
+      "source_row": 21,
+      "installed": true,
+      "enabled": true
+    },
+    {
+      "id": "DEV_20",
+      "address": 20,
+      "name": "房间中",
+      "kind": "sensor",
+      "protocol": "rs_ws_v3",
+      "role": "room",
+      "source_row": 22,
+      "installed": false,
+      "enabled": true
+    },
+    {
+      "id": "DEV_21",
+      "address": 21,
+      "name": "房间前",
+      "kind": "sensor",
+      "protocol": "rs_ws_v3",
+      "role": "room",
+      "source_row": 23,
+      "installed": false,
+      "enabled": true
+    },
+    {
+      "id": "DEV_22",
+      "address": 22,
+      "name": "房间后",
+      "kind": "sensor",
+      "protocol": "rs_ws_v3",
+      "role": "room",
+      "source_row": 24,
+      "installed": false,
+      "enabled": true
+    },
+    {
+      "id": "DEV_23",
+      "address": 23,
+      "name": "房间左",
+      "kind": "sensor",
+      "protocol": "rs_ws_v3",
+      "role": "room",
+      "source_row": 25,
+      "installed": false,
+      "enabled": true
+    },
+    {
+      "id": "DEV_24",
+      "address": 24,
+      "name": "房间右",
+      "kind": "sensor",
+      "protocol": "rs_ws_v3",
+      "role": "room",
+      "source_row": 26,
+      "installed": false,
+      "enabled": true
+    },
+    {
+      "id": "DEV_25",
+      "address": 25,
+      "name": "贴片温度 8 路变送器",
+      "kind": "module",
+      "protocol": "zs_pt100",
+      "role": "",
+      "source_row": 45,
+      "installed": false,
+      "enabled": true,
+      "channels": 8
+    },
+    {
+      "id": "DEV_26",
+      "address": 26,
+      "name": "棒状 PT100 16 路变送器",
+      "kind": "module",
+      "protocol": "zs_pt100",
+      "role": "",
+      "source_row": 46,
+      "installed": false,
+      "enabled": true,
+      "channels": 16
+    },
+    {
+      "id": "DEV_27",
+      "address": 27,
+      "name": "光伏板",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "",
+      "source_row": 49,
+      "installed": false,
+      "enabled": true,
+      "measurement": "power",
+      "unit": "W"
+    },
+    {
+      "id": "DEV_28",
+      "address": 28,
+      "name": "二氧化碳传感器 1",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "",
+      "source_row": 50,
+      "installed": false,
+      "enabled": true,
+      "measurement": "co2",
+      "unit": "ppm"
+    },
+    {
+      "id": "DEV_29",
+      "address": 29,
+      "name": "二氧化碳传感器 2",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "",
+      "source_row": 50,
+      "installed": false,
+      "enabled": true,
+      "measurement": "co2",
+      "unit": "ppm"
+    },
+    {
+      "id": "DEV_30",
+      "address": 30,
+      "name": "光照强度传感器",
+      "kind": "sensor",
+      "protocol": null,
+      "role": "",
+      "source_row": 51,
+      "installed": false,
+      "enabled": true,
+      "measurement": "illuminance",
+      "unit": "lx"
+    }
+  ],
+  "probes": [
+    {
+      "id": "PT_01",
+      "name": "空调进风左",
+      "module_id": "DEV_26",
+      "channel": null,
+      "installed": false,
+      "role": "return_temperature",
+      "source_row": 27,
+      "twin": {
+        "objectName": "Air_Conditioner_01",
+        "position": [
+          1.04,
+          0.75,
+          0.35
+        ],
+        "confirmed": false
+      }
+    },
+    {
+      "id": "PT_02",
+      "name": "空调进风右",
+      "module_id": "DEV_26",
+      "channel": null,
+      "installed": false,
+      "role": "return_temperature",
+      "source_row": 28,
+      "twin": {
+        "objectName": "Air_Conditioner_01",
+        "position": [
+          1.04,
+          0.75,
+          0.6499999999999999
+        ],
+        "confirmed": false
+      }
+    },
+    {
+      "id": "PT_03",
+      "name": "空调出风左",
+      "module_id": "DEV_26",
+      "channel": null,
+      "installed": false,
+      "role": "supply_temperature",
+      "source_row": 29,
+      "twin": {
+        "objectName": "Air_Conditioner_01",
+        "position": [
+          1.04,
+          0.35,
+          0.35
+        ],
+        "confirmed": false
+      }
+    },
+    {
+      "id": "PT_04",
+      "name": "空调出风右",
+      "module_id": "DEV_26",
+      "channel": null,
+      "installed": false,
+      "role": "supply_temperature",
+      "source_row": 30,
+      "twin": {
+        "objectName": "Air_Conditioner_01",
+        "position": [
+          1.04,
+          0.35,
+          0.6499999999999999
+        ],
+        "confirmed": false
+      }
+    },
+    {
+      "id": "PT_05",
+      "name": "服务器进风左",
+      "module_id": "DEV_26",
+      "channel": null,
+      "installed": false,
+      "role": "server_inlet_temperature",
+      "source_row": 31
+    },
+    {
+      "id": "PT_06",
+      "name": "服务器进风右",
+      "module_id": "DEV_26",
+      "channel": null,
+      "installed": false,
+      "role": "server_inlet_temperature",
+      "source_row": 32
+    },
+    {
+      "id": "PT_07",
+      "name": "服务器出风左",
+      "module_id": "DEV_26",
+      "channel": null,
+      "installed": false,
+      "role": "server_outlet_temperature",
+      "source_row": 33
+    },
+    {
+      "id": "PT_08",
+      "name": "服务器出风左中",
+      "module_id": "DEV_26",
+      "channel": null,
+      "installed": false,
+      "role": "server_outlet_temperature",
+      "source_row": 34
+    },
+    {
+      "id": "PT_09",
+      "name": "服务器出风右中",
+      "module_id": "DEV_26",
+      "channel": null,
+      "installed": false,
+      "role": "server_outlet_temperature",
+      "source_row": 35
+    },
+    {
+      "id": "PT_10",
+      "name": "服务器出风右",
+      "module_id": "DEV_26",
+      "channel": null,
+      "installed": false,
+      "role": "server_outlet_temperature",
+      "source_row": 36
+    },
+    {
+      "id": "PT_11",
+      "name": "房间地板1",
+      "module_id": "DEV_25",
+      "channel": null,
+      "installed": false,
+      "role": "surface_temperature",
+      "source_row": 37
+    },
+    {
+      "id": "PT_12",
+      "name": "房间地板2",
+      "module_id": "DEV_25",
+      "channel": null,
+      "installed": false,
+      "role": "surface_temperature",
+      "source_row": 38
+    },
+    {
+      "id": "PT_13",
+      "name": "玻璃墙壁左1",
+      "module_id": "DEV_25",
+      "channel": null,
+      "installed": false,
+      "role": "surface_temperature",
+      "source_row": 39
+    },
+    {
+      "id": "PT_14",
+      "name": "玻璃墙壁左2",
+      "module_id": "DEV_25",
+      "channel": null,
+      "installed": false,
+      "role": "surface_temperature",
+      "source_row": 40
+    },
+    {
+      "id": "PT_15",
+      "name": "玻璃墙壁右1",
+      "module_id": "DEV_25",
+      "channel": null,
+      "installed": false,
+      "role": "surface_temperature",
+      "source_row": 41
+    },
+    {
+      "id": "PT_16",
+      "name": "玻璃墙壁右2",
+      "module_id": "DEV_25",
+      "channel": null,
+      "installed": false,
+      "role": "surface_temperature",
+      "source_row": 42
+    },
+    {
+      "id": "PT_17",
+      "name": "玻璃墙壁顶1",
+      "module_id": "DEV_25",
+      "channel": null,
+      "installed": false,
+      "role": "surface_temperature",
+      "source_row": 43
+    },
+    {
+      "id": "PT_18",
+      "name": "玻璃墙壁顶2",
+      "module_id": "DEV_25",
+      "channel": null,
+      "installed": false,
+      "role": "surface_temperature",
+      "source_row": 44
+    }
+  ]
+}

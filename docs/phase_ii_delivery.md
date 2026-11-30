@@ -4,7 +4,7 @@
 
 已实现本地 Three.js、GLTFLoader、OrbitControls 打包；左键旋转、右键平移、滚轮缩放；全景、入口、背面、俯视；围护和设备显隐；点击对象显示名称及设备 ID，并显示选中边框。隐藏页面暂停渲染，登录后视图获得尺寸才初始化。
 
-使用 `web/public/models/data_center_lab.glb`，不读取 blend。服务器通过明确的资源白名单提供 CSS、JS 和 GLB，保持现有 CSP，所有地址为相对路径。没有传感器实时映射，属于下一阶段。导出 GLB 未带设备 ID 时，按 Server_01、Rack_01、Air_Conditioner_01 名称映射。
+使用 `web/public/models/data_center_lab.glb`，不读取 blend。服务器通过明确的资源白名单提供 CSS、JS 和 GLB，保持现有 CSP，所有地址为相对路径。已增加注册表驱动的测点标签和历史跳转；现场位置及 PT100 通道仍待核实，详见 `SENSOR_REGISTRY.md`。导出 GLB 未带设备 ID 时，按 Server_01、Rack_01、Air_Conditioner_01 名称映射。
 
 ## 使用与更新
 

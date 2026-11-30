@@ -8,7 +8,7 @@ import math
 import time
 
 from sensor_platform import config
-from sensor_platform.data_parser import Reading, parse_reading
+from sensor_platform.data_parser import Reading, SensorFault, parse_reading
 from sensor_platform.data_storage import CsvStorage
 from sensor_platform.modbus_client import ModbusClient, ReadError
 
@@ -67,7 +67,7 @@ def poll_once(client, blocks):
                 readings.append(parse_reading(point, registers[index:index + point.register_count], read_at))
             except ValueError as exc:
                 logger.warning("从站=%d %s/%s 解析失败: %s", point.slave_id, point.column, point.measurement, exc)
-                readings.append(Reading(point, None, read_at, "parse_error"))
+                readings.append(Reading(point, None, read_at, "sensor_fault" if isinstance(exc, SensorFault) else "parse_error"))
     return readings, failed
 
 

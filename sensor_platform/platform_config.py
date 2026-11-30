@@ -33,6 +33,25 @@ def hardware_gate(cfg):
         raise ValueError("Hardware disabled: protocol, timers, operator and explicit environment authorization required")
 
 def validate_settings(cfg):
+    sensors = cfg["sensors"]
+    if sensors.get("profile", "legacy") not in ("legacy", "site"):
+        raise ValueError("Unknown sensor profile")
+    if sensors.get("profile") == "site":
+        from sensor_platform.device_registry import DeviceRegistry
+        registry = DeviceRegistry()
+        registry.measurements(cfg["sensor_mode"])
+        if cfg.get("fan_speed", {}).get("enabled"):
+            raise ValueError("site profile uses registry wind sensors; disable legacy fan_speed worker")
+        if not isinstance(sensors.get("serial_port"), str) or not sensors["serial_port"].strip():
+            raise ValueError("sensors.serial_port required")
+        if sensors.get("baudrate") not in (4800,9600,19200,38400,57600,115200) or sensors.get("bytesize") != 8 or sensors.get("parity") != "N" or sensors.get("stopbits") != 1:
+            raise ValueError("Site sensor bus needs a common baudrate and 8N1")
+        positive(sensors.get("timeout"), "sensor timeout", 0.201, 5)
+        positive(sensors.get("bus_gap_seconds"), "sensor bus gap", 0.201, 5)
+        if type(sensors.get("retries")) is not int or not 0 <= sensors["retries"] <= 3:
+            raise ValueError("sensor retries must be 0~3")
+        if cfg["sensor_mode"] == "hardware" and sensors["serial_port"].casefold() == cfg["ac"]["serial_port"].casefold():
+            raise ValueError("Sensor collector and legacy AC driver must use distinct serial ports")
     cx = cfg.get("cx_ir001", {})
     if type(cx.get("enabled", False)) is not bool:
         raise ValueError("cx_ir001.enabled must be boolean")

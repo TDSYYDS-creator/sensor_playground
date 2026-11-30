@@ -33,6 +33,7 @@ class Tests(unittest.TestCase):
         self.factory.assert_not_called()
 
     def test_failure_closes_connection_and_is_uncertain(self):
+        self.cx.execute({'command':'temp','value':24})
         self.device.set_fan.side_effect=TimeoutError('no response')
         result=self.cx.execute({'command':'fan','value':'1'})
         self.assertFalse(result['communication_success']);self.assertEqual(result['execution_status'],'uncertain')
