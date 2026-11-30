@@ -31,15 +31,14 @@ class FanSpeedSensor:
         except (OSError, ValueError, RuntimeError) as exc:
             row['error'] = str(exc)
         
-        # 无有效风速时按 0 保存，保留 quality 和 error 以区分故障与真实零风速。
+        # 故障与未验证原始值必须留空，不能混入真实零风速。
         if (
             row['quality'] != 'ok'
             or row['value'] is None
             or not math.isfinite(row['value'])
         ):
-            row['value'] = 0.0
-
-        row['unit'] = 'm/s'
+            row['value'] = None
+            row['unit'] = None
 
         row.update(tx=self.device.last_tx.hex(' ').upper(), rx=self.device.last_rx.hex(' ').upper())
         with self.lock:

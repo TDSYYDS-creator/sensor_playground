@@ -9,7 +9,16 @@
   },
   "sensors": {
     "host": "127.0.0.1",
-    "port": 1502
+    "port": 1502,
+    "profile": "site",
+    "serial_port": "COM3",
+    "baudrate": 9600,
+    "bytesize": 8,
+    "parity": "N",
+    "stopbits": 1,
+    "timeout": 1,
+    "retries": 0,
+    "bus_gap_seconds": 0.25
   },
   "ac": {
     "host": "127.0.0.1",
@@ -91,18 +100,18 @@
     ]
   },
   "cx_ir001": {
-    "enabled": true,
+    "enabled": false,
     "port": "COM1",
     "baudrate": 9600,
-    "address": 2,
+    "address": 1,
     "timeout": 1,
     "bus_gap_seconds": 0.25
   },
   "fan_speed": {
-    "enabled": true,
-    "address": 1,
+    "enabled": false,
+    "address": 8,
     "register": 0,
-    "interval": 5, 
+    "interval": 5,
     "protocol_confirmed": true,
     "scale": 0.1,
     "model": "RS-FS-N01-9TH",

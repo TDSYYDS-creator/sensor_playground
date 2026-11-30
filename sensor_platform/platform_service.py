@@ -24,6 +24,7 @@ from sensor_platform.action_logger import ActionLogger
 from sensor_platform.alignment import build_dataset, read_csv
 from sensor_platform.control_manager import ControlManager
 from sensor_platform.data_storage import CsvStorage, MEASUREMENT_FILES
+from sensor_platform.device_registry import DeviceRegistry
 from sensor_platform.modbus_client import ModbusClient
 from sensor_platform.platform_config import ROOT, load_settings, positive, utcnow
 from sensor_platform.policy_manager import PolicyManager, TEMPLATE
@@ -40,7 +41,8 @@ class Runtime:
         self.cfg=cfg
         self.mapping=ActionMapping(cfg)
         self.environment=RoomEnvironment(cfg["simulation"]) if cfg["sensor_mode"]=="simulation" else None
-        self.points=config.active_measurements()
+        self.registry=DeviceRegistry() if cfg["sensors"].get("profile") == "site" else None
+        self.points=self.registry.measurements(cfg["sensor_mode"]) if self.registry else config.active_measurements()
         self.data_lock=threading.RLock()
         self.align_lock=threading.Lock()
         self.state_lock=threading.RLock()
@@ -62,6 +64,8 @@ class Runtime:
         self.driver=ACDriver(cfg,self.mapping)
         self.control=ControlManager(self.driver,self.safety,self.policies,self.logger,self.environment)
         (self.storage.run_dir/"settings_snapshot.json").write_text(json.dumps(cfg,indent=2),encoding="utf-8")
+        if self.registry:
+            (self.storage.run_dir/"devices_snapshot.json").write_text(json.dumps(self.registry.data,ensure_ascii=False,indent=2),encoding="utf-8")
         (self.storage.run_dir/"action_mapping.json").write_text(json.dumps([{"T_set":t,"fan_level":f,"infrared_code_id":c,"register_address":hex(r),"simulation_mode":self.storage.simulation_mode} for (t,f),(c,r) in self.mapping.table.items()],indent=2),encoding="utf-8")
         self.logger.event("runtime_started",run=self.storage.run_dir.name)
 
@@ -71,11 +75,25 @@ class Runtime:
         now=utcnow()
         def good(r):
             return r.quality=="ok" and r.value is not None and (now-r.read_at).total_seconds()<=self.cfg["safety"]["stale_seconds"]
-        room=[r for r in readings if r.point.measurement=="temperature" and r.point.location=="房间空气"]
-        healthy=len(room)==6 and all(good(r) and -10<=r.value<=70 for r in room)
+        is_room=lambda p: p.role=="room" if self.registry else p.location=="房间空气"
+        room=[r for r in readings if r.point.measurement=="temperature" and is_room(r.point)]
+        expected=sum(p.measurement=="temperature" and is_room(p) for p in self.points)
+        healthy=expected>0 and len(room)==expected and all(good(r) and -10<=r.value<=70 for r in room)
         def avg(measurement,where):
             values=[r.value for r in readings if r.point.measurement==measurement and where(r.point) and good(r)]
             return sum(values)/len(values) if values else None
+        if self.registry:
+            return {"timestamp":now.isoformat(),"healthy":healthy,
+                    "air_temperature":avg("temperature",is_room), "humidity":avg("humidity",is_room),
+                    "outdoor_temperature":avg("temperature",lambda p:p.role=="outdoor"),
+                    "wall_temperature":avg("temperature",lambda p:p.role=="surface_temperature"),
+                    "server_velocity":avg("velocity",lambda p:p.role.startswith("server_")),
+                    "supply_temperature":avg("temperature",lambda p:p.role=="supply_temperature"),
+                    "supply_velocity":avg("velocity",lambda p:p.role=="supply_velocity"),
+                    "server_powers":[avg("power",lambda p,n=n:p.sensor_id==f"DEV_{n}") for n in range(10,14)],
+                    "ac_power":avg("power",lambda p:p.role=="ac_power"),
+                    "door_open":avg("door",lambda p:True),
+                    "simulation_mode":"simulated" if self.environment else "hardware"}
         return {"timestamp":now.isoformat(),"healthy":healthy,
                 "air_temperature":avg("temperature",lambda p:p.location=="房间空气"),
                 "humidity":avg("humidity",lambda p:p.location=="房间空气"),
@@ -134,12 +152,16 @@ class Runtime:
         obs=self.observation()
         with self.state_lock:
             points=[{"sensor_id":r.point.sensor_id,"measurement":r.point.measurement,"column":r.point.column,"location":r.point.location,"unit":r.point.unit,"value":r.value,"quality":r.quality if (utcnow()-r.read_at).total_seconds()<=self.cfg["safety"]["stale_seconds"] else "stale","read_at":r.read_at.isoformat(),"slave_id":r.point.slave_id} for r in self.readings]
+            if self.registry:
+                points=self.registry.status(self.readings,self.cfg["sensor_mode"],self.cfg["safety"]["stale_seconds"],utcnow())
         with self.control.lock:
             return {"observation":obs,"points":points,"history":list(self.history)[-300:],"run":self.storage.run_dir.name,
                     "control":{"policy":self.policies.selected,"version":self.policies.version,"parameters":self.policies.parameters,"automatic":self.control.automatic,"manual_override":self.control.manual_override,"action":asdict(self.control.current) if self.control.current else None,"uncertain":self.control.uncertain,"last_record":self.control.last_record},
                     "intervals":{"sampling_interval":self.cfg["sampling_interval"],"control_interval":self.cfg["control_interval"]},
                     "cx_ir001":self.cx.status(),
                     "sensor_mode":self.cfg["sensor_mode"],
+                    "sensor_profile":self.cfg["sensors"].get("profile","legacy"),
+                    "stale_seconds":self.cfg["safety"]["stale_seconds"],
                     "fan_speed":self.wind.status() if self.wind else {"enabled":False},
                     "actions":{"temperatures":self.mapping.temperatures,"fans":self.mapping.fans},"worker_errors":self.worker_errors}
 
@@ -226,7 +248,11 @@ def handler_for(runtime,token):
                     path=runtime.file_path(name,q.get("run",[None])[0])
                     if url.path=="/download":
                         self.reply(200,path.read_bytes(),"text/csv; charset=utf-8"); return
-                    result={"rows":read_csv(path)[-min(2000,max(1,int(q.get("limit",[300])[0]))):]}
+                    rows=read_csv(path)
+                    if name=="readings.csv":
+                        for key,column in (("sensor_id","SensorID"),("measurement","Measurement"),("column","Column")):
+                            if key in q: rows=[r for r in rows if r.get(column)==q[key][0]]
+                    result={"rows":rows[-min(2000,max(1,int(q.get("limit",[300])[0]))):]}
                 else: self.reply(404,{"error":"Not found"}); return
                 self.reply(200,result)
             except (ValueError,KeyError,FileNotFoundError) as exc: self.reply(400,{"error":str(exc)})

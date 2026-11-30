@@ -1,0 +1,114 @@
+"""现场地址、协议、接线与三维位置的唯一数据源；不猜测缺失协议或通道。"""
+import json
+import math
+from pathlib import Path
+
+from sensor_platform.config import Measurement, active_measurements
+
+REGISTRY_PATH = Path(__file__).resolve().parents[1] / "configs" / "devices.json"
+PROTOCOLS = {
+    "rs_ws_v3": [("humidity", 0, "UInt16", "%RH"), ("temperature", 1, "Int16", "°C")],
+    "rs_fs_v3_6": [("velocity", 0, "UInt16", "m/s")],
+    "zs_pt100": [("temperature", None, "SignMagnitude16", "°C")],
+}
+
+
+class DeviceRegistry:
+    def __init__(self, data=None):
+        self.data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8")) if data is None else data
+        self.devices = {d["id"]: d for d in self.data["devices"]}
+        if len(self.devices) != len(self.data["devices"]):
+            raise ValueError("设备 ID 重复")
+        addresses = set()
+        for d in self.devices.values():
+            address = d["address"]
+            if type(address) is not int or not 1 <= address <= 247 or address in addresses:
+                raise ValueError(f"{d['id']} 的从站地址无效或重复")
+            addresses.add(address)
+            if type(d["installed"]) is not bool or type(d["enabled"]) is not bool:
+                raise ValueError("installed/enabled 必须为布尔值")
+            if d.get("protocol") not in (None, *PROTOCOLS):
+                raise ValueError(f"未知协议 {d['protocol']}")
+        ids, channels = set(self.devices), set()
+        for p in self.data["probes"]:
+            if p["id"] in ids:
+                raise ValueError("探头 ID 重复")
+            ids.add(p["id"])
+            module = self.devices.get(p["module_id"])
+            if not module or module.get("protocol") != "zs_pt100":
+                raise ValueError(f"{p['id']} 必须关联 PT100 模块")
+            channel = p.get("channel")
+            if channel is not None:
+                if type(channel) is not int or not 1 <= channel <= module["channels"]:
+                    raise ValueError(f"{p['id']} 通道超出模块范围")
+                key = module["id"], channel
+                if key in channels:
+                    raise ValueError("多个探头占用同一个 PT100 通道")
+                channels.add(key)
+        for entry in [*self.devices.values(), *self.data["probes"]]:
+            twin = entry.get("twin")
+            if twin:
+                pos = twin.get("position")
+                if not twin.get("objectName") or not isinstance(pos, list) or len(pos) != 3 or any(type(v) not in (int, float) or not math.isfinite(v) for v in pos):
+                    raise ValueError(f"{entry['id']} 三维位置无效")
+                if type(twin.get("confirmed")) is not bool:
+                    raise ValueError("三维位置必须标记 confirmed")
+
+    def entries(self):
+        for d in self.devices.values():
+            if d.get("channels") or d.get("kind") == "control":
+                continue
+            yield d, d
+        for p in self.data["probes"]:
+            yield p, self.devices[p["module_id"]]
+
+    def describe(self):
+        rows = []
+        for entry, device in self.entries():
+            protocol = device.get("protocol")
+            definitions = PROTOCOLS.get(protocol, [(entry.get("measurement", "unknown"), None, None, entry.get("unit", ""))])
+            for measurement, register, data_type, unit in definitions:
+                channel = entry.get("channel") if protocol == "zs_pt100" else 1
+                if protocol == "zs_pt100" and channel is not None:
+                    register = channel - 1
+                reason = ("protocol_pending" if not protocol else "channel_pending" if channel is None else "disabled" if not device["enabled"] else "ready")
+                rows.append({"id": f"{entry['id']}:{measurement}", "sensor_id": entry["id"],
+                             "sensor_name": entry["name"], "location": entry["name"],
+                             "measurement": measurement, "unit": unit, "slave_id": device["address"],
+                             "channel": channel, "column": entry["id"] if channel in (None, 1) else f"{entry['id']}_CH{channel}",
+                             "register_address": register, "function_code": 4 if protocol == "zs_pt100" else 3 if protocol else None,
+                             "data_type": data_type, "protocol": protocol, "binding_status": reason,
+                             "installed": entry.get("installed", device["installed"]),
+                             "role": entry.get("role", ""), "twin": entry.get("twin"),
+                             "source_row": entry["source_row"]})
+        return rows
+
+    def measurements(self, mode):
+        points = []
+        for row in self.describe():
+            if row["binding_status"] != "ready" or (mode == "hardware" and not row["installed"]):
+                continue
+            points.append(Measurement(
+                sensor_id=row["sensor_id"], sensor_name=row["sensor_name"],
+                sensor_type="pt100" if row["protocol"] == "zs_pt100" else row["protocol"],
+                location=row["location"], slave_id=row["slave_id"], channel=row["channel"],
+                measurement=row["measurement"], register_address=row["register_address"], unit=row["unit"],
+                function_code=row["function_code"], data_type=row["data_type"], scale_factor=0.1,
+                role=row["role"], invalid_raw_values=(0xFFFF,) if row["protocol"] == "zs_pt100" else (),
+            ))
+        return active_measurements(points)
+
+    def status(self, readings, mode, stale_seconds, now):
+        latest = {(r.point.sensor_id, r.point.measurement): r for r in readings}
+        rows = self.describe()
+        for row in rows:
+            r = latest.get((row["sensor_id"], row["measurement"]))
+            quality = row["binding_status"]
+            if quality == "ready":
+                quality = "not_installed" if mode == "hardware" and not row["installed"] else "waiting"
+                if r:
+                    quality = r.quality if (now - r.read_at).total_seconds() <= stale_seconds else "stale"
+            row.update(value=r.value if r and quality == "ok" else None, quality=quality,
+                       read_at=r.read_at.isoformat() if r else None,
+                       source="simulated" if mode == "simulation" else "hardware")
+        return rows

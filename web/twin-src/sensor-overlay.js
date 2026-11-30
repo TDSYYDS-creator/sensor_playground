@@ -1,17 +1,22 @@
 // 标签采用覆盖显示，不会被玻璃或机柜遮挡，便于从外面查看测点
 
 import * as THREE from 'three';
-import { SENSOR_MAP } from './sensor-map.js';
+import { sensorMap } from './sensor-map.js';
 
 export function createSensorOverlay({ host, camera }) {
   const layer = document.createElement('div');
   layer.className = 'twin-sensor-layer';
   host.append(layer);
+  const overview = document.createElement('div');
+  overview.className = 'twin-sensor-list';
+  layer.append(overview);
 
   const modeInput = document.getElementById('twinReadingMode');
   const typeInput = document.getElementById('twinReadingType');
 
   const items = [];
+  let attachedModel = null;
+  let mapSignature = null;
   const projected = new THREE.Vector3();
 
   let selectedObject = null;
@@ -84,9 +89,10 @@ export function createSensorOverlay({ host, camera }) {
     }
 
     if (point.quality !== 'ok') {
+      const labels = {channel_pending:'通道待绑定',protocol_pending:'协议待补充',not_installed:'安装待确认',waiting:'等待采样',disabled:'已停用',sensor_fault:'探头断线或故障',stale:'采样已过期'};
       return {
         value: null,
-        message: `数据不可用：${point.quality ?? 'unknown'}`,
+        message: labels[point.quality] ?? `数据不可用：${point.quality ?? 'unknown'}`,
       };
     }
 
@@ -105,7 +111,7 @@ export function createSensorOverlay({ host, camera }) {
       return { value: null, message: '采样时间未知' };
     }
 
-    if (Date.now() - sampleTime > STALE_MS) {
+    if (Date.now() - sampleTime > (data.stale_seconds ?? 15) * 1000) {
       return { value: null, message: '采样已过期' };
     }
 
@@ -116,6 +122,13 @@ export function createSensorOverlay({ host, camera }) {
   }
 
   function updateReadings() {
+    const mapping = sensorMap(window.twinTelemetry?.data);
+    const signature = JSON.stringify(mapping);
+    if (attachedModel && signature !== mapSignature) {
+      mapSignature = signature;
+      attach(attachedModel);
+      return;
+    }
     for (const item of items) {
       const reading = readValue(item.config);
 
@@ -123,22 +136,26 @@ export function createSensorOverlay({ host, camera }) {
         ? `— ${item.config.unit}`
         : `${reading.value.toFixed(2)} ${item.config.unit}`;
 
-      item.meta.textContent = reading.message;
+      const source = window.twinTelemetry?.data?.sensor_mode === 'simulation' ? '模拟数据' : '实测数据';
+      item.meta.textContent = `${source} · ${reading.message}${item.config.confirmed ? '' : ' · 位置待确认'}`;
       item.element.classList.toggle(
         'is-unavailable',
         reading.value == null
       );
+      item.card.classList.toggle('is-unavailable', reading.value == null);
     }
   }
 
   function attach(model) {
+    attachedModel = model;
     // 允许重新加载模型时重新建立标签。
     items.length = 0;
-    layer.replaceChildren();
+    overview.replaceChildren();
+    layer.replaceChildren(overview);
 
     model.updateWorldMatrix(true, true);
 
-    for (const config of SENSOR_MAP) {
+    for (const config of sensorMap(window.twinTelemetry?.data)) {
       const object = model.getObjectByName(config.objectName);
 
       if (!object) {
@@ -185,7 +202,14 @@ export function createSensorOverlay({ host, camera }) {
       const meta = document.createElement('small');
       meta.className = 'twin-sensor-meta';
 
-      card.append(title, value, meta);
+      const history = document.createElement('button');
+      history.type = 'button';
+      history.textContent = '查看历史';
+      history.addEventListener('click', event => {
+        event.stopPropagation();
+        window.dispatchEvent(new CustomEvent('sensor:history', { detail: config }));
+      });
+      card.append(title, value, meta, history);
       element.append(marker, card);
       layer.append(element);
 
@@ -227,13 +251,19 @@ export function createSensorOverlay({ host, camera }) {
     const height = host.clientHeight;
     const mode = modeInput.value;
     const type = typeInput.value;
+    // 多卡片采用可滚动列表，避免同一设备上的标签互相遮挡。
+    const useList = mode === 'all' || (mode === 'selected' && !activePointId);
+    overview.hidden = !useList;
 
     for (const item of items) {
+      const cardHost = useList ? overview : item.element;
+      if (item.card.parentElement !== cardHost) cardHost.append(item.card);
       const matchesType =
         type === 'all' || item.config.measurement === type;
 
-      if (!matchesType || !isVisible(item.object)) {
+      if (mode === 'none' || !matchesType || !isVisible(item.object)) {
         item.element.hidden = true;
+        item.card.hidden = true;
         continue;
       }
 
@@ -251,7 +281,7 @@ export function createSensorOverlay({ host, camera }) {
         Math.abs(projected.y) <= 1;
 
       item.element.hidden = !inView;
-      if (!inView) continue;
+      if (!inView) { item.card.hidden = true; continue; }
 
       item.element.style.left =
         `${(projected.x * 0.5 + 0.5) * width}px`;

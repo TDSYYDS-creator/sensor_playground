@@ -56,7 +56,22 @@ class RoomEnvironment:
     def measurement(self, point, step, seed):
         s = self.snapshot()
         number = int(point.sensor_id.split("_")[-1])
-        if point.measurement == "temperature":
+        if point.role:
+            if point.measurement == "humidity":
+                base = s["humidity"]
+            elif point.role == "outdoor":
+                base = s["outdoor_temperature"]
+            elif point.role == "surface_temperature":
+                base = s["wall_temperature"]
+            elif point.role == "supply_temperature":
+                base = s["supply_temperature"]
+            elif point.role == "supply_velocity":
+                base = s["supply_velocity"]
+            elif point.measurement == "velocity":
+                base = 1.2 + sum(s["server_powers"]) / len(s["server_powers"]) / 2500
+            else:
+                base = s["air_temperature"] + (3 if point.role == "server_outlet_temperature" else 0)
+        elif point.measurement == "temperature":
             if point.sensor_type == "pt100":
                 base = s["wall_temperature"]
             elif point.location == "空调出风口":

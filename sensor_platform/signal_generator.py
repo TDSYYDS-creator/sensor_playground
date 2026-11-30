@@ -63,6 +63,12 @@ def encode_registers(point, physical_value):
         raise ValueError(f"{label} 的仿真值无法编码为有限寄存器值")
     if point.data_type != "Float32":
         raw_value = round(raw_value)
+    if point.data_type == "SignMagnitude16":
+        if abs(raw_value) > 0x7FFF:
+            raise ValueError(f"{label} 超出符号位温度编码范围")
+        raw_value = abs(raw_value) | (0x8000 if raw_value < 0 else 0)
+    if raw_value in point.invalid_raw_values:
+        raise ValueError(f"{label} 的仿真值与设备故障码冲突")
     try:
         packed = struct.pack(f">{format_code}", raw_value)
     except (OverflowError, struct.error) as exc:

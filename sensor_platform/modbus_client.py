@@ -1,6 +1,7 @@
 """封装串行发出的 Modbus 读请求，不处理物理量或 CSV。"""
 
 import logging
+import time
 
 from pymodbus.client import ModbusSerialClient, ModbusTcpClient
 from pymodbus.exceptions import ConnectionException, ModbusException, ModbusIOException
@@ -19,6 +20,7 @@ class ReadError(Exception):
 
 class ModbusClient:
     def __init__(self, settings=None):
+        serial = settings.get("sensors", {}) if settings else {}
         options = {"timeout": config.timeout, "retries": config.retries}
         mode = config.communication_mode
         if settings is not None:
@@ -31,12 +33,13 @@ class ModbusClient:
         elif mode == "RTU":
             from sensor_platform.platform_config import hardware_gate, load_settings
             hardware_gate(settings or load_settings())
+            options.update(timeout=serial.get("timeout",config.timeout), retries=serial.get("retries",config.retries))
             self.client = ModbusSerialClient(
-                config.serial_port,
-                baudrate=config.baudrate,
-                bytesize=config.bytesize,
-                parity=config.parity,
-                stopbits=config.stopbits,
+                serial.get("serial_port",config.serial_port),
+                baudrate=serial.get("baudrate",config.baudrate),
+                bytesize=serial.get("bytesize",config.bytesize),
+                parity=serial.get("parity",config.parity),
+                stopbits=serial.get("stopbits",config.stopbits),
                 **options,
             )
         else:
@@ -45,11 +48,15 @@ class ModbusClient:
             0x03: self.client.read_holding_registers,
             0x04: self.client.read_input_registers,
         }
+        self.gap = serial.get("bus_gap_seconds",0.25) if mode == "RTU" else 0
+        self.last_finished = 0
 
     def close(self):
         self.client.close()
 
     def read_registers(self, slave_id, function_code, address, count):
+        if self.gap:
+            time.sleep(max(0,self.gap-(time.monotonic()-self.last_finished)))
         try:
             return self._read_registers(slave_id, function_code, address, count)
         except ReadError as exc:
@@ -58,6 +65,8 @@ class ModbusClient:
                 slave_id, function_code, address, count, exc.quality, exc,
             )
             raise
+        finally:
+            self.last_finished = time.monotonic()
 
     def _read_registers(self, slave_id, function_code, address, count):
         try:

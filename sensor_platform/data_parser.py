@@ -16,6 +16,10 @@ class Reading:
     quality: str = "ok"
 
 
+class SensorFault(ValueError):
+    """设备返回了手册定义的探头故障码。"""
+
+
 def reorder_register_bytes(point, data):
     """转换规范大端表示与配置指定的线序，两个方向使用同一个操作。"""
     words = [data[index:index + 2] for index in range(0, len(data), 2)]
@@ -34,6 +38,10 @@ def decode_value(point, registers):
         raise ValueError("原始寄存器必须是 0 到 65535 的整数")
     data = b"".join(value.to_bytes(2, "big") for value in registers)
     raw_value, = struct.unpack(f">{format_code}", reorder_register_bytes(point, data))
+    if raw_value in point.invalid_raw_values:
+        raise SensorFault(f"探头未接入或线路故障：0x{raw_value:04X}")
+    if point.data_type == "SignMagnitude16":
+        raw_value = -(raw_value & 0x7FFF) if raw_value & 0x8000 else raw_value
     physical_value = raw_value * point.scale_factor + point.offset
     if not math.isfinite(physical_value):
         raise ValueError("解析结果为 NaN 或无穷值")

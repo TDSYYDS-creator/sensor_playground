@@ -153,7 +153,7 @@ async function renderLiveChart(s) {
   const canvas = $('liveChart');
   canvas.removeAttribute('title');
 
-  if (metric !== 'supply_velocity') {
+  if (metric !== 'supply_velocity' || s.sensor_profile === 'site') {
     draw(canvas, s.history, metric);
     return;
   }
@@ -255,7 +255,7 @@ function renderStatus(s) {
 
   
   // 按传感器编号、测量类型和通道读取有效数值。
-  function pointValue(sensorId, measurement, channel = 1) {
+  function pointValue(sensorId, measurement, channel) {
     if (!sensorId) return null;
 
     const column = channel === 1
@@ -265,7 +265,7 @@ function renderStatus(s) {
     const point = s.points.find(p =>
       p.sensor_id === sensorId &&
       p.measurement === measurement &&
-      p.column === column
+      (channel === undefined || p.column === column)
     );
 
     return point?.quality === 'ok' &&
@@ -275,26 +275,19 @@ function renderStatus(s) {
         : null;
   }
 
-  // 将 null 替换为实际传感器编号，例如 'Sensor_22'。
-  // 这里暂不猜测设备的进风口、出风口对应关系。
+  const byRole = role => s.points.filter(p => p.role === role);
   const serverPoints = {
-    inletVelocity: [null, null],
-    inletTemperature: [null, null],
-    outletVelocity: [null, null, null, null],
-    outletTemperature: [null, null, null, null],
-    power4: null
+    inletVelocity: byRole('server_inlet_velocity').map(p => p.sensor_id),
+    inletTemperature: byRole('server_inlet_temperature').map(p => p.sensor_id),
+    outletVelocity: byRole('server_outlet_velocity').map(p => p.sensor_id),
+    outletTemperature: byRole('server_outlet_temperature').map(p => p.sensor_id),
   };
-
-  // 保留已有3路电源，增加第4路。
-  const serverPowers = [
-    ...o.server_powers.slice(0, 3),
-    pointValue(serverPoints.power4, 'power')
-  ];
-  
+  const serverPowers = o.server_powers;
   const m = 
   [
     ['室内温度', o.air_temperature, '°C'], 
-    ['室内湿度', o.humidity, '%RH'], 
+    ['室内湿度', o.humidity, '%RH'],
+    ['室外温度', o.outdoor_temperature, '°C'],
     ['墙体温度', o.wall_temperature, '°C'], 
     // ['服务器风速', o.server_velocity, 'm/s'], 
     ...serverPoints.inletVelocity.map((id, i) => [
@@ -325,7 +318,7 @@ function renderStatus(s) {
     // ['空调送风速度', o.supply_velocity, 'm/s'], 
     [
       '空调送风速度',
-      w.quality === 'ok' && w.value != null && Number.isFinite(Number(w.value))
+      s.sensor_profile === 'site' ? o.supply_velocity : w.quality === 'ok' && w.value != null && Number.isFinite(Number(w.value))
         ? Number(w.value)
         : null,
       'm/s'
@@ -350,7 +343,7 @@ function renderStatus(s) {
     ['门状态', o.door_open === null ? null : o.door_open, '0关 / 1开']
   ];
   $('metrics').innerHTML = m.map(([label, v, unit]) => `<article class="metric"><p>${label}</p><strong>${number(v, unit === 'W' || label === '门状态' ? 0 : 1)}</strong><small>${unit}</small></article>`).join('');
-  $('connection').textContent = Object.keys(s.worker_errors).length ? '部分模块故障' : o.healthy ? '● 观测正常 · simulated' : '● 观测缺失 / 保护中';
+  $('connection').textContent = Object.keys(s.worker_errors).length ? '部分模块故障' : o.healthy ? `● 观测正常 · ${s.sensor_mode === 'simulation' ? '模拟数据' : '实测数据'}` : '● 观测缺失 / 保护中';
   $('connection').className = 'status' + (o.healthy ? '' : ' error');
   // 北京时间
   $('clock').textContent = new Date(o.timestamp).toLocaleString('zh-CN', {
@@ -364,7 +357,8 @@ function renderStatus(s) {
     hour12: false
 });
   $('runLabel').textContent = '实验 ' + s.run;
-  $('deviceRows').innerHTML = s.points.map(p => `<tr><td>${esc(p.sensor_id)} / ${p.slave_id}</td><td>${esc(p.measurement)}</td><td>${esc(p.location)}</td><td>${number(p.value, 2)} ${esc(p.unit)}</td><td class="${p.quality === 'ok' ? 'ok' : 'bad'}">${esc(p.quality)}</td><td>${new Date(p.read_at).toLocaleTimeString()}</td></tr>`).join('');
+  const qualityText = {ok:'正常',waiting:'等待采样',not_installed:'未确认安装',protocol_pending:'协议待补充',channel_pending:'通道待绑定',sensor_fault:'探头断线或故障',stale:'数据过期',disabled:'已停用'};
+  $('deviceRows').innerHTML = s.points.map((p,i) => `<tr><td>${esc(p.sensor_name || p.sensor_id)}<br><small>${esc(p.sensor_id)} / ${p.slave_id}${p.channel ? ' · CH'+p.channel : ''}</small></td><td>${esc(p.measurement)}</td><td>${esc(p.location)}${p.twin ? p.twin.confirmed ? '' : ' · 三维位置待确认' : ' · 三维位置待绑定'}</td><td>${number(p.value,2)} ${esc(p.unit)}<br><small>${p.source === 'hardware' ? '实测' : '模拟'}${p.installed === false ? ' · 安装待确认' : ''}</small></td><td class="${p.quality === 'ok' ? 'ok' : 'bad'}">${esc(qualityText[p.quality] || p.quality)}</td><td>${p.read_at ? new Date(p.read_at).toLocaleTimeString() : '—'} <button type="button" data-point-history="${i}">历史</button></td></tr>`).join('');
   if (!$('setpoint').options.length) {
     options('setpoint', s.actions.temperatures, 24);
     options('fan', s.actions.fans, 'Medium');
@@ -662,6 +656,32 @@ $('deactivatePolicy').onclick = guarded(async () => {
   await poll();
 });
 
+async function showPointHistory(point) {
+  if (!state) return;
+  const files = {temperature:'temperature.csv', humidity:'humidity.csv', velocity:'velocity.csv', power:'power.csv', door:'door.csv'};
+  if (!files[point.measurement]) throw Error('该测点协议待补充，尚无历史数据');
+  const run = state.run;
+  const column = point.column;
+  document.querySelectorAll('.page').forEach(p => p.hidden = p.id !== 'data');
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.page === 'data'));
+  $('pageTitle').textContent = titles.data;
+  await refreshRuns();
+  $('runSelect').value = run;
+  $('fileSelect').value = files[point.measurement];
+  const result = await api('/history?' + new URLSearchParams({run,file:'readings.csv',sensor_id:point.sensor_id || point.sensorId,measurement:point.measurement,column,limit:'300'}));
+  historyRows = result.rows.map(r => ({Timestamp:r.ReadTimestamp, [column]:r.Quality === 'ok' && r.Value !== '' ? Number(r.Value) : null, Quality:r.Quality, Source:r.SimulationMode}));
+  $('historyTable').innerHTML = '<thead><tr><th>采样时间</th><th>测量值</th><th>质量</th><th>来源</th></tr></thead><tbody>' + historyRows.map(r => `<tr><td>${esc(r.Timestamp)}</td><td>${number(r[column],2)} ${esc(point.unit)}</td><td>${esc(r.Quality)}</td><td>${esc(r.Source)}</td></tr>`).join('') + '</tbody>';
+  $('historyChartBox').hidden = false;
+  options('historyColumn',[column],column);
+  historyChart();
+  if (!historyRows.length) notice('该测点在当前实验中尚无采集记录');
+}
+$('deviceRows').addEventListener('click', event => {
+  const button = event.target.closest('[data-point-history]');
+  if (button) guarded(() => showPointHistory(state.points[Number(button.dataset.pointHistory)]))();
+});
+window.addEventListener('sensor:history', event => guarded(() => showPointHistory(event.detail))());
+
 function historyChart() {
   draw($('historyChart'), historyRows, $('historyColumn').value, 'Timestamp');
 }
@@ -682,7 +702,7 @@ $('loadHistory').onclick = guarded(async () => {
 
     return {
       Timestamp: row.timestamp,
-      '空调送风速度 (m/s)': valid ? Number(row.value) : 0,
+      '空调送风速度 (m/s)': valid ? Number(row.value) : null,
       '数据状态': row.quality,
       '错误信息': row.error || ''
     };
