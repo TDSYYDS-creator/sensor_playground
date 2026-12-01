@@ -10,7 +10,7 @@ const titles = {
   monitor: '实时监测',
   hvac: '空调控制',
   policy: '策略管理',
-  data: '数据与动作'
+  data: '运行数据'
 };
 
 function esc(x) {
@@ -183,8 +183,262 @@ async function renderLiveChart(s) {
   }
 }
 
+const serverStatusText = {
+  online: '在线', on: '开机', off: '已关机', alert: '硬件告警',
+  ok: '正常', fault: '故障', warning: '告警', offline: '离线',
+};
+const serverComponents = {
+  cpu: Array.from({ length: 2 }, (_, index) => index),
+  gpu: Array.from({ length: 6 }, (_, index) => index),
+};
+let latestServerSample = {};
+let serverHistoryRequest = 0;
+
+function serverValue(value, unit, digits = 0) {
+  return Number.isFinite(value) ? `${number(value, digits)} ${unit}` : '—';
+}
+
+function serverCapacity(used, total) {
+  if (!Number.isFinite(used) && !Number.isFinite(total)) return '—';
+  return `${Number.isFinite(used) ? number(used, 1) : '—'} / ${Number.isFinite(total) ? number(total, 1) : '—'} GiB`;
+}
+
+function serverPercent(used, total) {
+  return Number.isFinite(used) && Number.isFinite(total) && total > 0 ? used / total * 100 : null;
+}
+
+function serverList(value) {
+  return Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : [];
+}
+
+function serverPart(sample, kind, index) {
+  const parts = kind === 'cpu' ? sample.cpu?.packages : sample.gpus;
+  const key = kind === 'cpu' ? 'socket_index' : 'gpu_index';
+  return serverList(parts).find(part => part[key] === index) || {};
+}
+
+function serverChip(kind, index, data) {
+  const gpu = kind === 'gpu';
+  const usage = gpu ? data.gpu_utilization_percent : data.usage_percent;
+  const temperature = gpu ? data.gpu_temperature_c : data.temperature_c;
+  const vramUsed = Number.isFinite(data.vram_used_mib) ? data.vram_used_mib / 1024 : null;
+  const vramTotal = Number.isFinite(data.vram_total_mib) ? data.vram_total_mib / 1024 : null;
+  return `
+    <article class="server-chip">
+      <div class="server-chip-heading">
+        <strong>${kind.toUpperCase()} ${index}</strong>
+        <span>${serverValue(temperature, '°C', 1)}</span>
+      </div>
+      <div class="server-chip-label"><span>利用率</span><strong>${serverValue(usage, '%', 1)}</strong></div>
+      ${Number.isFinite(usage) ? `<progress max="100" value="${usage}" aria-label="利用率"></progress>` : ''}
+      ${kind === 'cpu' ? `
+        <div class="server-chip-label">
+          <span>功率</span>
+          <strong>${serverValue(data.package_power_w, 'W', 1)}</strong>
+        </div>
+      ` : ''}
+      ${kind === 'gpu' ? `
+        <div class="server-chip-label">
+          <span>功率</span>
+          <strong>${serverValue(data.gpu_power_w, 'W', 1)}</strong>
+        </div>
+      ` : ''}
+      ${gpu ? `<div class="server-chip-details">
+        <span>显存 <strong>${serverCapacity(vramUsed, vramTotal)}</strong></span>
+        <span>显存占用 <strong>${serverValue(serverPercent(vramUsed, vramTotal), '%', 1)}</strong></span>
+      </div>` : ''}
+      ${data.alert ? `<div class="server-chip-alert">${esc(data.alert)}</div>` : ''}
+    </article>`;
+}
+
+function serverPeripheral(id, rows, describe) {
+  $(id).innerHTML = rows.length ? rows.map(item => {
+    const { value, alert, percentage } = describe(item);
+    return `<div class="server-peripheral-row">
+      ${id === 'serverStorage' && item.id === '/'
+        ? ''
+        : `<strong>${esc(item.id || '—')}</strong>`}
+      <span class="${alert ? 'server-chip-alert' : 'server-meta'}">${esc(value)}</span>
+      ${Number.isFinite(percentage) ? `<progress max="100" value="${percentage}" aria-label="存储占用率"></progress>` : ''}
+    </div>`;
+  }).join('') : '<p class="server-meta">未采集</p>';
+}
+
+function renderServerFans(values) {
+  const fans = new Map(serverList(values).map(fan => [
+    fan.fan_index ?? Number(/^fan[ _-]*([0-9]+)$/i.exec(fan.id)?.[1]), fan,
+  ]));
+  $('serverFans').innerHTML = Array.from({ length: 12 }, (_, offset) => {
+    const index = offset + 1;
+    const fan = fans.get(index) || {};
+    const status = serverStatusText[fan.status] || (Number.isFinite(fan.rpm) ? '状态未知' : '未采集');
+    const alert = ['fault', 'warning', 'alert', 'offline'].includes(fan.status);
+    return `<article class="server-fan">
+      <div class="server-chip-heading">
+        <strong>FAN ${String(index).padStart(2, '0')}</strong>
+        <span class="${alert ? 'server-chip-alert' : 'server-meta'}">${status}</span>
+      </div>
+      <div class="server-fan-rotors">
+        <div>
+          <span class="server-meta">转子 A</span>
+          <div class="server-fan-speed">
+            ${Number.isFinite(fan.rotor_a_rpm) ? serverValue(fan.rotor_a_rpm, 'RPM') : '——'}
+          </div>
+        </div>
+        <div>
+          <span class="server-meta">转子 B</span>
+          <div class="server-fan-speed">
+            ${Number.isFinite(fan.rotor_b_rpm) ? serverValue(fan.rotor_b_rpm, 'RPM') : '——'}
+          </div>
+        </div>
+      </div>
+    </article>`;
+  }).join('');
+  const count = Array.from({ length: 12 }, (_, index) => fans.get(index + 1))
+    .filter(fan => Number.isFinite(fan?.rpm)).length;
+  // $('serverFanCount').textContent = `${count}`;  # 内部风扇数量
+}
+
+function renderServerTelemetry(telemetry = {}) {
+  const { quality, timestamp, sample = {} } = telemetry;
+  latestServerSample = sample;
+  const collectionStatus = {
+    ok: '采集在线', stale: '历史快照 · 采集离线', invalid: '采集数据异常', offline: '采集连接中断',
+    // simulated: '模拟数据',
+  }[quality];
+  $('serverStatus').textContent = collectionStatus;
+  const collectedAt = Number.isFinite(timestamp)
+    ? new Date(timestamp).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—';
+  const metadata = $('serverMetadata');
+  metadata.dataset.quality = quality || 'missing';
+  metadata.textContent = [
+    collectionStatus, `开关机状态： ${serverStatusText[sample.power_state] || '未知'}`,
+    `最后采集 ${collectedAt}`,
+  ].filter(Boolean).join(' · ');
+  const alerts = Array.isArray(sample.hardware_alerts) ? sample.hardware_alerts.filter(item => typeof item === 'string' && item) : [];
+  const alertText = $('serverAlerts');
+  const hardwareAlert = alerts.length ? alerts.join('；')
+    : Array.isArray(sample.hardware_alerts) ? '无硬件告警' : '硬件告警未采集';
+  // alertText.textContent = `硬件状态 · ${hardwareAlert}${sample.gpu_error ? ` · GPU 采集错误 ${sample.gpu_error}` : ''}`;
+  // alertText.classList.toggle('server-chip-alert', Boolean(alerts.length || sample.gpu_error));
+
+  for (const kind of ['cpu', 'gpu']) {
+    $(kind === 'cpu' ? 'serverCpu' : 'serverGpu').innerHTML = serverComponents[kind].map(index =>
+      serverChip(kind, index, serverPart(sample, kind, index))
+    ).join('');
+  }
+  $('serverPower').textContent = serverValue(sample.system_power_w, 'W');
+  const memory = sample.memory || {};
+  const metrics = [
+    ['整机 CPU 利用率', serverValue(sample.cpu?.usage_percent, '%', 1), sample.cpu?.usage_percent],
+    ['内存已用 / 总量', serverCapacity(memory.used_gib, memory.total_gib),
+      memory.usage_percent ?? serverPercent(memory.used_gib, memory.total_gib), true],
+  ];
+  $('serverCpuSummary').innerHTML = metrics.map(([label, value, percentage, showPercentage]) => `
+  <div class="server-metric">
+    <div class="server-metric-label">
+      <span>${label}</span>
+      ${showPercentage && Number.isFinite(percentage)
+        ? `<small>${serverValue(percentage, '%', 1)}</small>`
+        : ''}
+    </div>
+    <strong>${value}</strong>
+    ${Number.isFinite(percentage) ? `<progress max="100" value="${percentage}" aria-label="${label}"></progress>` : ''}
+    </div>`).join('');
+
+  renderServerFans(sample.fans);
+  serverPeripheral('serverStorage', serverList(sample.storage), disk => {
+    const percentage = disk.usage_percent ?? serverPercent(disk.used_gib, disk.total_gib);
+    return {
+      value: [
+          serverCapacity(disk.used_gib, disk.total_gib),
+          serverValue(percentage, '%', 1),
+          disk.health === 'ok' ? '' : (serverStatusText[disk.health] || '健康状态未知'),
+        ].filter(Boolean).join(' · '),
+      percentage,
+      alert: ['fault', 'warning', 'alert'].includes(disk.health),
+    };
+  });
+  serverPeripheral('serverNetwork', serverList(sample.network), nic => ({
+    value: `接收 ${serverValue(nic.rx_mbps, 'Mbps', 1)} · 发送 ${serverValue(nic.tx_mbps, 'Mbps', 1)}`,
+  }));
+}
+
+function serverHistoryMetrics() {
+  const metrics = [
+    ['整机 CPU 利用率 (%)', sample => sample.cpu?.usage_percent],
+    ['内存利用率 (%)', sample => sample.memory?.usage_percent],
+    ['整机输入功率 (W)', sample => sample.system_power_w],
+  ];
+  for (const index of serverComponents.cpu) {
+    metrics.push([`CPU ${index} 封装温度 (°C)`, sample => serverPart(sample, 'cpu', index).temperature_c]);
+  }
+  for (const index of serverComponents.gpu) {
+    for (const [label, key, scale] of [
+      ['利用率 (%)', 'gpu_utilization_percent', 1], ['核心温度 (°C)', 'gpu_temperature_c', 1],
+      ['显存已用 (GiB)', 'vram_used_mib', 1024], ['功耗 (W)', 'gpu_power_w', 1],
+    ]) {
+      metrics.push([`GPU ${index} ${label}`, sample => {
+        const value = serverPart(sample, 'gpu', index)[key];
+        return Number.isFinite(value) ? value / scale : null;
+      }]);
+    }
+  }
+  for (const { id } of serverList(latestServerSample.network)) {
+    for (const [label, key] of [['接收', 'rx_mbps'], ['发送', 'tx_mbps']]) {
+      metrics.push([`${id} ${label} (Mbps)`, sample => serverList(sample.network).find(nic => nic.id === id)?.[key]]);
+    }
+  }
+  return metrics;
+}
+
+$('serverOpenHistory').onclick = async () => {
+  const dialog = $('serverHistory');
+  const chart = $('serverHistoryChart');
+  const status = $('serverHistoryStatus');
+  const picker = $('serverHistoryMetric');
+  const request = ++serverHistoryRequest;
+  picker.disabled = true;
+  const metrics = serverHistoryMetrics();
+  options('serverHistoryMetric', metrics.map(([label], index) => ({ value: index, label })), '0');
+  const preset = window.serverHistoryPreset || '';
+  window.serverHistoryPreset = '';
+  const presetIndex = preset ? metrics.findIndex(([label]) => label === preset) : -1;
+  if (presetIndex >= 0) picker.value = String(presetIndex);
+  chart.hidden = true;
+  status.textContent = '正在读取最近 300 条采集记录…';
+  dialog.showModal();
+  try {
+    const result = await api('/server-history');
+    if (request !== serverHistoryRequest || !dialog.open) return;
+    const render = () => {
+      const read = metrics[Number(picker.value)][1];
+      const rows = result.rows.map(({ timestamp, sample }) => {
+        const value = read(sample);
+        return { timestamp, value: Number.isFinite(value) ? value : null };
+      });
+      chart.hidden = !rows.some(row => row.value !== null);
+      status.textContent = chart.hidden ? '该指标暂无历史采集记录' : '数据来源 · 服务器采集日志';
+      if (!chart.hidden && dialog.open) draw(chart, rows, 'value');
+    };
+    picker.onchange = render;
+    picker.disabled = false;
+    render();
+  } catch (error) {
+    if (request !== serverHistoryRequest || !dialog.open) return;
+    status.textContent = `读取历史失败 · ${error.message}`;
+  }
+};
+
 function renderStatus(s) {
   state = s;
+  const webPollInput = $('webPollInterval');
+  if (Number.isFinite(s.intervals.web_poll_interval)) {
+    if (webPollInput.disabled) webPollInput.value = s.intervals.web_poll_interval;
+    webPollInput.disabled = false;
+    setStatusPolling(s.intervals.web_poll_interval);
+  }
+  renderServerTelemetry(s.server_telemetry);
   // 缓存最近一次状态，解决模型晚于状态数据加载的问题。
   window.twinTelemetry = {
     data: s,
@@ -445,6 +699,7 @@ async function poll() {
     renderStatus(await api('/status'));
     $('connection').removeAttribute('title');
   } catch (e) {
+    renderServerTelemetry({ quality: 'offline' });
     $('connection').textContent = e.status === 502 ? '数据服务未连接' : e.status === 401 ? '请重新登录' : '网页连接中断';
     $('connection').title = e.message;
     $('connection').className = 'status error';
@@ -596,11 +851,15 @@ $('controlForm').onsubmit = guarded(async () => {
 });
 
 $('intervalForm').onsubmit = guarded(async () => {
-  await api('/intervals', {
+  const intervals = {
     sampling_interval: Number($('samplingInterval').value),
     control_interval: Number($('controlInterval').value)
-  });
-  notice('采集与控制周期已分别更新');
+  };
+  const webPollInput = $('webPollInterval');
+  if (!webPollInput.disabled) intervals.web_poll_interval = Number(webPollInput.value);
+  const saved = await api('/intervals', intervals);
+  if (Number.isFinite(saved.web_poll_interval)) setStatusPolling(saved.web_poll_interval);
+  notice('周期已更新');
 });
 
 $('disturbanceForm').onsubmit = guarded(async () => {
@@ -755,9 +1014,26 @@ window.addEventListener('resize', () => {
   if (state && !$('monitor').hidden) renderLiveChart(state);
 });
 
-setInterval(() => {
-  if (csrf && !$('shell').hidden) poll();
-}, 2000);
+let statusPollTimer;
+let statusPollSeconds;
+let statusPollPending = false;
+
+function setStatusPolling(seconds) {
+  if (statusPollSeconds === seconds) return;
+  if (statusPollTimer !== undefined) clearInterval(statusPollTimer);
+  statusPollSeconds = seconds;
+  statusPollTimer = setInterval(async () => {
+    if (!csrf || $('shell').hidden || statusPollPending) return;
+    statusPollPending = true;
+    try {
+      await poll();
+    } finally {
+      statusPollPending = false;
+    }
+  }, seconds * 1000);
+}
+
+setStatusPolling(2);
 
 $('loginSubmit').disabled = false;
 

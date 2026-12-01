@@ -18,7 +18,7 @@ const assets={'/':['index.html','text/html; charset=utf-8'],'/bootstrap.js':['bo
 Object.assign(assets, {'/digital-twin.css':['digital-twin.css','text/css; charset=utf-8'],'/digital-twin.bundle.js':['digital-twin.bundle.js','application/javascript; charset=utf-8'],'/models/data_center_lab.glb':['models/data_center_lab.glb','model/gltf-binary']});
 const trustedProxyOrigins=new Set(cfg.web.trusted_proxy_origins||[]);
 for(const origin of trustedProxyOrigins){const parsed=new URL(origin);if(parsed.protocol!=='https:'||parsed.origin!==origin)throw new Error('Trusted proxy origins require an exact HTTPS origin');}
-const getRoutes=new Set(['/status','/policies','/policies/source','/runs','/history','/download']);
+const getRoutes=new Set(['/status','/server-history','/policies','/policies/source','/runs','/history','/download']);
 const postRoutes=new Set(['/ac/manual','/manual','/control','/intervals','/policies/save','/policies/deploy','/policies/deactivate','/align','/disturbances']);
 const csp=contentSecurityPolicy(cfg.web);
 function equal(a,b){const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&crypto.timingSafeEqual(x,y);}

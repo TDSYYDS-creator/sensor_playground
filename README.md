@@ -6,6 +6,10 @@
 在原有 **38 个物理设备、48 个测点**采集平台上增加共享机房模型、Modbus 空调模拟器、Manual/RBC/PID、独立安全检查、动作审计和网页控制台。原有测点地址、多通道能力、寄存器解析、五张 CSV 宽表与历史数据全部保留。
 
 
+## 服务器运行概览
+
+实时监测页展示浪潮 NF5468M6 的两颗 CPU、六张 NVIDIA L20 和十二个内部风扇。CPU 区显示整机 CPU 利用率和内存使用，标题右侧显示整机输入功率。服务器采集字段、模拟策略及接入方式见 [服务器遥测接口](Servers/README.md)。
+
 ## 文件项目
 
 | 目录 / 文件 | 功能与内容 |
@@ -23,8 +27,8 @@
 | `tests/` | Python 单元测试和端到端仿真验证脚本 |
 | `scripts/` | 辅助运维脚本；目前包含校园网络访问配置脚本 |
 | `docs/` | 项目文档；包含开发规划、数字孪生方案、使用说明、协议审查及交付记录 |
-| `data/` | 本地持久化应用数据；目前包含 `auth/` 账户数据 |
-| `outputs/` | 实验结果；按每次运行建立独立目录，保存采集数据、控制记录、配置快照和对齐数据 |
+| `data/` | 本地持久化应用数据；包含 `auth/` 账户数据和连续数据库 `platform.db`、内容哈希快照 |
+| `outputs/` | 旧版按运行建立目录的历史实验；新平台运行不再写入，见 `docs/STORAGE.md` |
 | `runtime/` | 运行状态与辅助文件；包含启动锁、会话信息、策略版本、测试报告和历史备份。**其中策略等内容需要保留，不宜整体当缓存删除** |
 | `logs/` | 服务运行日志，用于检查启动、通信和运行异常 |
 | `.venv/` | 项目 Python 虚拟环境及安装的依赖 |
@@ -60,7 +64,8 @@ sensor_platform/
 | `rs485_bus.py` | RS485 总线共享与通信协调 |
 | `polling.py` | 生成读取计划、周期轮询传感器并记录采集结果 |
 | `data_parser.py` | 原始寄存器解码、字节顺序处理及物理量换算 |
-| `data_storage.py` | 创建实验目录并保存测量数据 CSV |
+| `platform_storage.py` | 平台运行时使用的连续 SQLite 存储、控制段、动作/事件和服务器遥测 |
+| `data_storage.py` | 旧命令行采集使用的实验目录和 CSV 写入；保留用于兼容与测试 |
 | `signal_generator.py` | 生成模拟测量信号并编码为寄存器数据 |
 | `sensor_simulator.py` | 模拟传感器 Modbus 服务 |
 | `room_environment.py` | 房间环境与热动态仿真 |
@@ -120,7 +125,15 @@ RoomEnvironment ← AC 模拟器 :1503 ← ACDriver ← ControlManager ← Manua
 
 两个模拟器在同一 Python 进程共享唯一 `RoomEnvironment`，通过真正的 TCP 请求读取传感器和写入空调。物理更新使用事件循环；采集、控制、对齐、HTTP 服务分属工作线程。上传策略在受限子进程解释执行并设置超时。周期按单调时钟调度，记录采用 UTC；网页展示本地时间。
 
-`configs/settings.json` 集中管理端口、采集周期（默认 5 秒）、自动控制周期（默认 300 秒）、随机种子、模拟加速倍率、RC 参数、安全阈值和动作空间。`sensor_platform/config.py` 保持原有设备表、线序及换算。网页调整周期、参数和扰动只对本次运行生效；要持久化请修改配置文件。短周期和 `simulation.speed > 1` 仅用于虚拟实验；加速倍率只加速物理模型，日志仍使用真实 UTC，不能把真实采样秒误认为模拟物理秒。
+`configs/settings.json` 集中设置启动周期，单位为秒。
+
+| 设置 | 默认 | 控制环节 |
+|---|---:|---|
+| `sampling_interval` | 5 | 后端轮询传感器、采集并落盘的周期，同时用于服务器模拟数据的更新 |
+| `web_poll_interval` | 2 | 网页查询 `/status` 并刷新读数的周期 |
+| `control_interval` | 300 | 自动控制周期 |
+
+「空调控制 → 更新周期」可以临时修改这三个周期。长期默认值在配置文件里保存，下次启动生效。真实服务器的采集周期由服务器端发送程序设置，接收端按到达的记录写入日志。模拟寄存器的更新间隔另外由同一个配置文件中的 `simulation.tick` 管理，默认 0.2 秒。加速倍率只加速物理模型，日志仍使用真实 UTC。
 
 热模型采用空气和墙体两个热容节点，计入三台服务器、室外换热、门、制冷负荷和送风；COP 暂设 3.2。送风强度影响风速、制冷和风机功耗，温度具有热惯性。原 07/09 作为虚拟回风、08/10 作为虚拟送风；保留原始传感器身份与位置字段。模型用于闭环软件验证，尚未进行实测辨识。固定种子和物理步/动作序列可复现；实际 TCP 调度时刻会有差异。
 
@@ -145,18 +158,26 @@ Sangfor网页代理会把属性访问改写成含`0000+4`等旧式八进制字�
 
 ## 数据、时间对齐和实验
 
-每次启动生成独立 `outputs/<实验目录>/`，不覆盖旧实验。目录中包含：
+平台运行时使用连续 SQLite 数据库：
 
-| 文件 | 含义 |
+```text
+data/platform.db
+```
+
+传感器样本、控制动作、平台事件和服务器遥测都写入同一个数据库，不再按每次进程启动创建实验目录。重启平台会继续写入当前控制段；只有切换手动/自动/策略，或测点结构、采样配置发生变化时，才新增 `control_segments` 时间段。配置和设备结构按内容哈希保存到 `data/snapshots/`，内容不变时不会重复生成。
+
+主要表：
+
+| 表 | 含义 |
 | --- | --- |
-| temperature/humidity/velocity/power/door.csv | 保留原有宽表列与每轮数据 |
-| readings.csv | 48 个测点明细，实际 `ReadTimestamp`、Quality 与 SimulationMode |
-| run.json / settings_snapshot.json / action_mapping.json | 模拟标签、实验参数快照和人为设计的红外动作表 |
-| actions.csv | 请求、发送、应答、生效时间及来源、策略、版本、码号、寄存器、通信和执行状态 |
-| control_events.csv | 策略切换/部署、登录操作、故障、保护、拒绝和手动接管 |
-| aligned_dataset.csv | 统一时间网格的向后 as-of 结果，每点含值、质量、真实读取时间 |
+| `control_segments` | 控制模式/策略时间段、开始结束时间、策略版本、配置/设备哈希 |
+| `samples` | 每个测点每轮一行的明细，含实际 `read_at`、质量、单位和控制段 |
+| `actions` | 控制动作请求、应答、生效时间、策略版本和通信/执行状态 |
+| `events` | 策略切换/部署、登录操作、故障、保护、拒绝和手动接管 |
+| `server_samples` | CPU/GPU/风扇等服务器遥测，与传感器共用时间线 |
+| `trials` | 可选的正式对比实验标记 |
 
-所有新模拟文件由 `run.json` 明确声明 simulated；明细和新表也携带模拟字段。原宽表列名保持兼容。对齐按各测点实际读取时间向后匹配，测量超时/过期保留空字段，动作只选择成功且有生效时刻的历史记录，使用零阶保持。第一网格点处尚未完成读取的设备为空；不会使用稍后的读数或控制动作填充。每 5 秒刷新一次对齐文件，正常停止时刷新最终文件；网页可手动重建和下载。
+旧版 `outputs/<run>/` 目录保留为历史遗留数据，不再由新运行写入。历史查询和 CSV 下载仍通过 API 提供，但数据来源改为 `platform.db`。详细结构、重启规则和迁移说明见 [数据存储](docs/STORAGE.md)。
 
 `communication_success` 仅表示 Modbus 应答。虚拟环境经共享状态核对后标记 `simulated_verified`；未来真实红外模式只能标记 `assumed_executed`，`execution_verified=false`。失败指令无生效时间，保留上一次已知指令并标记 uncertain，不作为新有效动作。`held` 表示继续保持既有指令，没有重新发射。
 
@@ -182,7 +203,7 @@ node --check web/public/app.js
 - 依据厂家手册确认固件容量、触发值、PDU 地址、学习码、关闭自动/定时功能的方法；已根据用户补充的 V3.9 手册核对 `firmware/known29.json`，加入适用固件条件、轮换与定时寄存器；启动时关闭并读回验证。手册发射写入值缺少明确示例，触发值 1 仍是待厂家确认的模拟约定，`verified_for_hardware=false`。不含未经确认的 60 组地址。详见 `docs/PROTOCOL_REVIEW.md`。
 - 另建经核对的固件 JSON；按温度和风档顺序学习 27 个码，或调整离散动作配置。动作数超容量会在启动时报错。16–30°C 只是理论范围，默认动作 20–28°C、三档；与现场安全许可无关。
 - 空调独立转换器：修改 `settings.ac` 串口/Slave ID，默认 4800、8N1、Slave 1；传感器沿用 `sensor_platform/config.py` 的串口和 MEASUREMENTS。以后 Wi-Fi 功率计可通过产生统一 Reading 的独立采集适配器接入，当前未实现厂商 Wi-Fi 协议。
-- 重新审核安全限值/回退动作，配套独立高温报警。配置硬件四项确认均 true，固件 verified_for_hardware=true，并由操作员显式设置 `SENSOR_PLAYGROUND_HARDWARE_AUTH=I_HAVE_VERIFIED_THE_HARDWARE` 后才允许创建串口驱动。混合虚拟/硬件实验当前拒绝。此开关不能替代现场审批和调试。
+- 重新审核安全限值/回退动作。服务器热状态预警已按进风、出风、CPU/GPU 最高温度实现，并显示在三维机柜顶部；阈值在 `configs/settings.json` 的 `alarms.server`，当前仍是模拟数据，需现场基线和安全负责人复核后再用于实物。配置硬件四项确认均 true，固件 verified_for_hardware=true，并由操作员显式设置 `SENSOR_PLAYGROUND_HARDWARE_AUTH=I_HAVE_VERIFIED_THE_HARDWARE` 后才允许创建串口驱动。混合虚拟/硬件实验当前拒绝。此开关不能替代现场审批和调试。
 
 ## 原有采集工具与测点配置参考
 
@@ -206,10 +227,12 @@ sensor_platform/signal_generator.py → sensor_platform/sensor_simulator.py ─�
 | `sensor_platform/sensor_simulator.py` | 初始化多个从站的数据区、监听 TCP 并定时更新寄存器 |
 | `sensor_platform/modbus_client.py` | 创建 TCP/RTU 客户端，发起 FC03/FC04 请求并处理通信异常 |
 | `sensor_platform/data_parser.py` | 按数据类型和线序解码，并应用缩放系数与偏移量 |
-| `sensor_platform/data_storage.py` | 创建实验目录，追加五张宽表和一张测点明细表 |
-| `sensor_platform/polling.py` | 按计划轮询、记录数据质量、输出耗时和通信统计 |
-| `analysis/visualization.ipynb` | 从选定实验读取 CSV 并绘制五类时序图 |
-| `outputs/<实验目录>/` | 采集程序生成的数据文件 |
+| `sensor_platform/platform_storage.py` | 连续 SQLite 数据库：samples / control_segments / actions / events / server_samples |
+| `sensor_platform/data_storage.py` | 旧命令行采集的 CSV 存储；平台服务不再使用 |
+| `sensor_platform/polling.py` | 旧命令行轮询入口；按计划采集并写入 CSV |
+| `analysis/visualization.ipynb` | 从 CSV 或导出的历史数据绘制时序图 |
+| `data/platform.db` | 平台连续数据库 |
+| `outputs/<实验目录>/` | 旧版实验目录，保留为历史数据 |
 | `logs/communication.log` | 采集程序追加的通信、解析和周期超时日志 |
 
 ## 在 VS Code 中运行

@@ -284,6 +284,287 @@ p {
   margin: 0;
 }
 
+.server-overview h2, .server-overview h3 {
+  margin: 0;
+}
+
+.server-overview-header, .server-actions, .server-chip-heading, .server-chip-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+}
+
+.server-overview-header, .server-chip-heading, .server-chip-label {
+  justify-content: space-between;
+}
+
+.server-overview small, .server-meta, .server-chip-label, .server-chip-details {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.server-summary, .server-components, .server-chip-grid, .server-fan-grid, .server-peripherals {
+  display: grid;
+  gap: 10px;
+}
+
+.server-summary {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 10px;
+}
+
+.server-model {
+  margin: 4px 0;
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.server-model small {
+  margin-left: 6px;
+}
+
+.server-input-power {
+  display: grid;
+  min-width: 145px;
+  gap: 2px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.server-input-power strong {
+  color: var(--accent);
+  font-size: 25px;
+  font-variant-numeric: tabular-nums;
+}
+
+.server-metric, .server-chip, .server-fan, .server-peripherals section {
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+
+.server-metric {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.server-metric > strong {
+  color: var(--ink);
+  font-size: 17px;
+}
+
+#serverMetadata[data-quality="simulated"], #serverMetadata[data-quality="stale"],
+#serverMetadata[data-quality="invalid"], #serverMetadata[data-quality="offline"] {
+  color: #ffca96;
+}
+
+#serverMetadata, #serverAlerts {
+  margin: 5px 0 0;
+}
+
+.server-components {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr);
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.server-group {
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.server-chip-grid {
+  margin-top: 8px;
+}
+
+#serverGpu {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.server-overview:target {
+  border-color: var(--accent);
+}
+
+
+.server-metric-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.server-metric-label small {
+  white-space: nowrap;
+}
+
+
+.server-metric-reading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.server-metric-reading small {
+  white-space: nowrap;
+}
+
+
+.server-chip-alert {
+  color: #ffac83;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.server-chip progress, .server-metric progress, .server-peripheral-row progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 4px 0 8px;
+  accent-color: var(--accent);
+}
+
+.server-chip-label {
+  margin-top: 7px;
+}
+
+.server-chip-heading > span, .server-chip-label strong, .server-chip-details strong {
+  color: var(--ink);
+}
+
+.server-chip-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 10px;
+  margin-top: 6px;
+}
+
+.server-chip-details strong {
+  display: block;
+}
+
+.server-peripherals {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 12px;
+}
+
+.server-cooling {
+  margin-top: 12px;
+}
+
+.server-fan-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin-top: 10px;
+}
+
+.server-fan {
+  padding: 7px 10px;
+}
+
+.server-fan .server-chip-heading {
+  gap: 2px 8px;
+  font-size: 12px;
+}
+
+.server-fan .server-chip-heading > .server-meta {
+  color: var(--muted);
+}
+
+.server-fan .server-chip-heading > .server-chip-alert {
+  color: #ffac83;
+}
+
+.server-fan-speed {
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.server-fan-rotors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 5px;
+}
+
+.server-fan-rotors > div:last-child {
+  text-align: right;
+  border-left: 1px solid var(--line);
+  padding-left: 8px;
+}
+
+.server-peripheral-row {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+#serverNetwork .server-peripheral-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding-top: 12px;
+}
+
+#serverNetwork .server-meta {
+  word-spacing: 2px;
+}
+
+#serverHistory form + label {
+  display: block;
+  margin-top: 12px;
+}
+
+#twinServerDetails {
+  color: var(--accent);
+}
+
+@media (max-width: 1100px) {
+  #serverGpu { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .server-fan-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  .server-components, .server-peripherals { grid-template-columns: 1fr; }
+  #serverCpu { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .server-fan-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 400px) {
+  #serverGpu, #serverCpu { grid-template-columns: 1fr; }
+  .server-fan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+
+
+@media (min-width: 761px) {
+  .server-components > .server-group {
+    display: flex;
+    flex-direction: column;
+  }
+
+  #serverCpu,
+  #serverGpu {
+    flex: 1;
+    grid-auto-rows: 1fr;
+  }
+}
+
 .metric strong {
   font-size: 29px;
   font-weight: 450;

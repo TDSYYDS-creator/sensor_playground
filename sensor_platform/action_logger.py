@@ -29,3 +29,23 @@ class ActionLogger:
 
     def event(self, event, **details):
         self.append("control_events.csv", EVENT_COLUMNS, {"timestamp":utcnow().isoformat(),"event":event,"details":json.dumps(details,ensure_ascii=False),"simulation_mode":self.mode})
+
+
+class DatabaseActionLogger:
+    """Action/event audit backed by the continuous platform database."""
+
+    def __init__(self, storage, mode="simulated"):
+        self.storage = storage
+        self.mode = mode
+        self.lock = threading.RLock()
+
+    def action(self, row):
+        result = {k: "" for k in ACTION_COLUMNS}
+        result.update(action_id=uuid.uuid4().hex, simulation_mode=self.mode)
+        result.update(row)
+        with self.lock:
+            return self.storage.insert_action(result)
+
+    def event(self, event, **details):
+        with self.lock:
+            return self.storage.insert_event(event, details, self.mode)

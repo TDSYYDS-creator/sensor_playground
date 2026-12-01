@@ -53,6 +53,7 @@
     "theoretical_max": 30
   },
   "sampling_interval": 5,
+  "web_poll_interval": 2,
   "control_interval": 300,
   "simulation": {
     "seed": 42,
@@ -82,6 +83,28 @@
       "fan_level": "High",
       "ac_on": true,
       "ac_mode": "cool"
+    }
+  },
+  "alarms": {
+    "server": {
+      "inlet": {
+        "warning": 27,
+        "critical": 32
+      },
+      "outlet": {
+        "warning": 40,
+        "critical": 45,
+        "delta_warning": 15,
+        "delta_critical": 20
+      },
+      "cpu": {
+        "warning": 85,
+        "critical": 95
+      },
+      "gpu": {
+        "warning": 80,
+        "critical": 85
+      }
     }
   },
   "api": {

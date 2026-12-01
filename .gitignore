@@ -22,6 +22,11 @@ data/auth/
 .env.*
 !.env.example
 
+# Continuous platform database and content-addressed snapshots
+data/platform.db
+data/platform.db-*
+data/snapshots/
+
 # Experiment outputs
 outputs/
 

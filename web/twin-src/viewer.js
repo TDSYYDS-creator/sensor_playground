@@ -8,6 +8,15 @@ import { createSensorOverlay } from './sensor-overlay.js';
 
 const host = document.getElementById('twinViewport');
 const status = document.getElementById('twinStatus');
+const devices = [
+    ['Rack_01', 'RACK_01', '机柜'],
+    ['Server_01', 'SERVER_01', '服务器'],
+    ['Air_Conditioner_01', 'AC_01', '空调'],
+    ['Solar_Panel_01', 'PV_01', '光伏板'],
+    ['Generator_Bike_01', 'BIKE_01', '动感单车'],
+    ['Battery_01', 'BATTERY_01', '蓄电池']
+];
+const deviceLabels = new Map(devices.map(([, id, label]) => [id, label]));
 
 let started = false;
 
@@ -66,7 +75,8 @@ function init() {
 
 
     // Model and selection
-    let model, box, center, radius, selection, selected;
+    let model, labBounds, roomBounds, selection, selected;
+    let restoreLabWalls = false;
 
     const ray = new THREE.Raycaster();
 
@@ -76,6 +86,7 @@ function init() {
     const picker = document.getElementById('twinDevice');
     const focus = document.getElementById('twinFocus');
     const details = document.getElementById('twinDetails');
+    const serverDetails = document.getElementById('twinServerDetails');
 
 
     function clear() {
@@ -92,6 +103,7 @@ function init() {
         picker.value = '';
         info.textContent = '点击模型或选择设备';
         details.textContent = '';
+        if (serverDetails) serverDetails.hidden = true;
 
         // 点击空白区域或清除选择时，关闭当前浮出的测点卡片。
         sensorOverlay?.clearPoint();
@@ -108,18 +120,13 @@ function init() {
         selection = new THREE.BoxHelper(obj, 0x6ae5c1);
         scene.add(selection);
 
-        const labels = {
-            SERVER_01: '服务器',
-            RACK_01: '机柜',
-            AC_01: '空调'
-        };
-
         info.textContent =
-            (labels[obj.userData.device_id] || obj.name || '模型部件') +
+            (deviceLabels.get(obj.userData.device_id) || obj.name || '模型部件') +
             (obj.userData.device_id ? ' · ' + obj.userData.device_id : '');
 
         picker.value = obj.name;
         focus.disabled = false;
+        if (serverDetails) serverDetails.hidden = obj.userData.device_id !== 'SERVER_01';
 
         const size = new THREE.Box3()
             .setFromObject(obj)
@@ -148,17 +155,31 @@ function init() {
 
         if (!model) return;
 
+        const walls = model.getObjectByName('Lab_Walls');
+        const wallToggle = document.querySelector('[data-twin-layer="Lab_Walls"]');
+        // Clear the outer wall for a direct view from behind the glass room.
+        if (walls && wallToggle && kind === 'rear' && walls.visible) {
+            restoreLabWalls = true;
+            walls.visible = wallToggle.checked = false;
+        } else if (walls && wallToggle && kind !== 'rear' && restoreLabWalls) {
+            restoreLabWalls = false;
+            walls.visible = wallToggle.checked = true;
+        }
+
         const offsets = {
-            overview: [1.3, .9, 1.6],
+            overview: [1.0, .85, 2.25],
             front: [0, .2, 2],
             rear: [0, .2, -2],
             top: [0, 2.2, .001]
         };
 
         const v = offsets[kind] || offsets.overview;
+        const bounds = kind === 'overview' ? labBounds : roomBounds;
+        const center = bounds.getCenter(new THREE.Vector3());
+        const radius = Math.max(...bounds.getSize(new THREE.Vector3()).toArray()) * .6;
 
         camera.position.copy(center).add(
-            new THREE.Vector3(...v).multiplyScalar(radius)
+            new THREE.Vector3(...v).multiplyScalar(radius / Math.min(1, camera.aspect))
         );
 
         controls.target.copy(center);
@@ -264,6 +285,7 @@ function init() {
             const o = model.getObjectByName(b.dataset.twinLayer);
 
             if (o) o.visible = b.checked;
+            if (b.dataset.twinLayer === 'Lab_Walls') restoreLabWalls = false;
 
             clear();
 
@@ -276,36 +298,22 @@ function init() {
     const loader = new GLTFLoader();
 
     loader.load(
-        './models/data_center_lab.glb',
+        './models/data_center_lab.glb?v=energy',
 
         g => {
 
             model = g.scene;
 
-            const ids = {
-                Server_01: 'SERVER_01',
-                Rack_01: 'RACK_01',
-                Air_Conditioner_01: 'AC_01'
-            };
-
-            model.traverse(o => {
-
-                if (ids[o.name] && !o.userData.device_id) {
-                    o.userData.device_id = ids[o.name];
-                }
-
-            });
-
+            for (const [name, id] of devices) {
+                const object = model.getObjectByName(name);
+                if (object) object.userData.device_id = id;
+            }
             scene.add(model);
             sensorOverlay.attach(model);
 
-            box = new THREE.Box3().setFromObject(model);
-
-            center = box.getCenter(new THREE.Vector3());
-
-            radius = Math.max(
-                ...box.getSize(new THREE.Vector3()).toArray()
-            ) * .6;
+            labBounds = new THREE.Box3().setFromObject(model);
+            roomBounds = new THREE.Box3().setFromObject(model.getObjectByName('Building') || model);
+            const radius = Math.max(...labBounds.getSize(new THREE.Vector3()).toArray()) * .6;
 
 
             if (!Number.isFinite(radius) || radius <= 0) {
@@ -314,7 +322,7 @@ function init() {
             }
 
 
-            controls.minDistance = radius * .08;
+            controls.minDistance = Math.max(.1, roomBounds.getSize(new THREE.Vector3()).length() * .035);
             controls.maxDistance = radius * 6;
 
             camera.far = radius * 30;
@@ -331,11 +339,7 @@ function init() {
 
 
             // Initialize device selector
-            for (const [name, label] of [
-                ['Rack_01', '机柜'],
-                ['Server_01', '服务器'],
-                ['Air_Conditioner_01', '空调']
-            ]) {
+            for (const [name, , label] of devices) {
 
                 if (model.getObjectByName(name)) {
 
@@ -434,13 +438,17 @@ function init() {
 
         let obj = hits[0].object;
 
-        for (let p = obj; p && p !== model; p = p.parent) {
-
-            if (p.userData.device_id) {
-                obj = p;
+        for (const hit of hits) {
+            let device = hit.object;
+            while (device && !device.userData.device_id) device = device.parent;
+            if (device) {
+                obj = device;
                 break;
             }
-
+            const material = Array.isArray(hit.object.material)
+                ? hit.object.material[hit.face?.materialIndex]
+                : hit.object.material;
+            if (!material?.transparent || material.opacity >= .3) break;
         }
 
         select(obj);

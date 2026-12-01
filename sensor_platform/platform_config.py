@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_WEB_POLL_INTERVAL = 2
 
 def utcnow():
     return datetime.now(timezone.utc)
@@ -19,6 +20,7 @@ def local_path(value):
 
 def load_settings(path=None):
     cfg = json.loads(local_path(path or "configs/settings.json").read_text(encoding="utf-8"))
+    cfg.setdefault("web_poll_interval", DEFAULT_WEB_POLL_INTERVAL)
     validate_settings(cfg)
     return cfg
 
@@ -87,6 +89,7 @@ def validate_settings(cfg):
         raise ValueError("Mixed simulated/hardware experiments are disabled")
     for name in ("sampling_interval", "control_interval"):
         positive(cfg[name], name)
+    positive(cfg.get("web_poll_interval", DEFAULT_WEB_POLL_INTERVAL), "web_poll_interval", 0.1)
     for endpoint in ("sensors", "ac", "api"):
         if cfg[endpoint]["host"] not in ("127.0.0.1", "localhost", "::1"):
             raise ValueError(f"{endpoint} must bind/connect to loopback")

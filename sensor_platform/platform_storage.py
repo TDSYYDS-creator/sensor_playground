@@ -1,0 +1,463 @@
+"""Continuous SQLite storage for the running control platform.
+
+One database file holds the whole timeline. Process restarts append to the
+same tables; only control-mode/policy changes create a new control segment.
+"""
+import csv
+import hashlib
+import io
+import json
+import os
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from sensor_platform.action_logger import ACTION_COLUMNS, EVENT_COLUMNS
+from sensor_platform.alignment import align_rows
+from sensor_platform.data_storage import DETAIL_COLUMNS, MEASUREMENT_FILES
+from sensor_platform.platform_config import ROOT, utcnow
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS control_segments (
+    segment_id TEXT PRIMARY KEY,
+    mode TEXT NOT NULL,
+    policy_id TEXT,
+    policy_version TEXT,
+    checkpoint TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    operator TEXT,
+    parameters_json TEXT,
+    config_hash TEXT,
+    device_hash TEXT
+);
+
+CREATE TABLE IF NOT EXISTS samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    read_at TEXT,
+    sensor_id TEXT NOT NULL,
+    sensor_name TEXT,
+    location TEXT,
+    slave_id INTEGER,
+    channel INTEGER,
+    measurement TEXT NOT NULL,
+    column_name TEXT,
+    value REAL,
+    unit TEXT,
+    quality TEXT,
+    simulation_mode TEXT,
+    segment_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS actions (
+    action_id TEXT PRIMARY KEY,
+    timestamp TEXT NOT NULL,
+    segment_id TEXT,
+    payload_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    segment_id TEXT,
+    event TEXT NOT NULL,
+    details_json TEXT,
+    simulation_mode TEXT
+);
+
+CREATE TABLE IF NOT EXISTS server_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    segment_id TEXT,
+    payload_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS trials (
+    trial_id TEXT PRIMARY KEY,
+    name TEXT,
+    segment_id TEXT,
+    started_at TEXT,
+    ended_at TEXT,
+    parameters_json TEXT,
+    metrics_json TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_samples_time ON samples(timestamp);
+CREATE INDEX IF NOT EXISTS idx_samples_point_time ON samples(sensor_id, measurement, timestamp);
+CREATE INDEX IF NOT EXISTS idx_samples_segment_time ON samples(segment_id, timestamp);
+CREATE INDEX IF NOT EXISTS idx_actions_time ON actions(timestamp);
+CREATE INDEX IF NOT EXISTS idx_events_time ON events(timestamp);
+CREATE INDEX IF NOT EXISTS idx_server_samples_time ON server_samples(timestamp);
+"""
+
+
+class PlatformStorage:
+    def __init__(self, db_path=None, simulation_mode="simulated"):
+        env_path = os.environ.get("PLAYGROUND_DB_PATH")
+        self.db_path = Path(db_path or env_path or (ROOT / "data" / "platform.db")).resolve()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.snapshot_dir = self.db_path.parent / "snapshots"
+        self.snapshot_dir.mkdir(parents=True, exist_ok=True)
+        self.simulation_mode = simulation_mode
+        self.lock = threading.RLock()
+        self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=30)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.executescript(SCHEMA)
+        self.conn.commit()
+        self._segment_id = None
+
+    # ------------------------------------------------------------------ snapshots
+    def save_snapshot(self, kind, data):
+        canonical = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+        path = self.snapshot_dir / f"{kind}_{digest}.json"
+        if not path.exists():
+            path.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        return digest
+
+    # ------------------------------------------------------------------ segments
+    def _now(self):
+        return utcnow().isoformat()
+
+    def _segment_row(self, segment_id):
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT * FROM control_segments WHERE segment_id=?", (segment_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def ensure_segment(self, mode, policy_id="Manual", policy_version=None, parameters=None,
+                       checkpoint=None, operator="", config_hash=None, device_hash=None):
+        """Return the active segment, reusing it when the control identity is unchanged.
+
+        A restart with the same mode/policy/config/device hashes therefore does
+        not create a new ID. A policy/mode/config change closes the old segment
+        and starts a new one.
+        """
+        policy_version = policy_version or ""
+        parameters_json = json.dumps(parameters or {}, ensure_ascii=False, sort_keys=True)
+        now = self._now()
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT * FROM control_segments WHERE ended_at IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1"
+            ).fetchone()
+            if row:
+                same = (
+                    row["mode"] == mode
+                    and (row["policy_id"] or "") == (policy_id or "")
+                    and (row["policy_version"] or "") == policy_version
+                    and (config_hash is None or (row["config_hash"] or "") == config_hash)
+                    and (device_hash is None or (row["device_hash"] or "") == device_hash)
+                )
+                if same:
+                    self._segment_id = row["segment_id"]
+                    return dict(row)
+                self.conn.execute(
+                    "UPDATE control_segments SET ended_at=? WHERE segment_id=?",
+                    (now, row["segment_id"]),
+                )
+            segment_id = f"seg_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+            self.conn.execute(
+                """INSERT INTO control_segments
+                   (segment_id, mode, policy_id, policy_version, checkpoint, started_at, ended_at,
+                    operator, parameters_json, config_hash, device_hash)
+                   VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)""",
+                (segment_id, mode, policy_id, policy_version, checkpoint, now, operator,
+                 parameters_json, config_hash, device_hash),
+            )
+            self.conn.commit()
+            self._segment_id = segment_id
+            return dict(self.conn.execute(
+                "SELECT * FROM control_segments WHERE segment_id=?", (segment_id,)
+            ).fetchone())
+
+    @property
+    def segment_id(self):
+        return self._segment_id
+
+    def current_segment(self):
+        return self._segment_row(self._segment_id) if self._segment_id else None
+
+    def segment_ids(self):
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT segment_id FROM control_segments ORDER BY started_at DESC, rowid DESC"
+            ).fetchall()
+        return [row["segment_id"] for row in rows]
+
+    def segments(self):
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM control_segments ORDER BY started_at DESC, rowid DESC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    # ------------------------------------------------------------------ writes
+    def append_cycle(self, timestamp, readings, server_sample=None):
+        ts = timestamp.isoformat() if hasattr(timestamp, "isoformat") else str(timestamp)
+        with self.lock:
+            try:
+                self.conn.execute("BEGIN")
+                for reading in readings:
+                    point = reading.point
+                    value = None if reading.value is None else float(reading.value)
+                    read_at = reading.read_at.isoformat() if getattr(reading, "read_at", None) else None
+                    self.conn.execute(
+                        """INSERT INTO samples
+                           (timestamp, read_at, sensor_id, sensor_name, location, slave_id, channel,
+                            measurement, column_name, value, unit, quality, simulation_mode, segment_id)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (ts, read_at, point.sensor_id, point.sensor_name, point.location,
+                         point.slave_id, point.channel, point.measurement, point.column,
+                         value, point.unit, reading.quality, self.simulation_mode, self._segment_id),
+                    )
+                if server_sample is not None:
+                    self.conn.execute(
+                        "INSERT INTO server_samples (timestamp, segment_id, payload_json) VALUES (?, ?, ?)",
+                        (ts, self._segment_id, json.dumps(server_sample, ensure_ascii=False, allow_nan=False)),
+                    )
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+
+    def insert_action(self, row):
+        action_id = row.get("action_id") or uuid.uuid4().hex
+        payload = dict(row)
+        payload["action_id"] = action_id
+        timestamp = payload.get("requested_timestamp") or self._now()
+        with self.lock:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO actions (action_id, timestamp, segment_id, payload_json) VALUES (?, ?, ?, ?)",
+                (action_id, timestamp, self._segment_id, json.dumps(payload, ensure_ascii=False, allow_nan=False)),
+            )
+            self.conn.commit()
+        return payload
+
+    def insert_event(self, event, details=None, simulation_mode=None):
+        row = {
+            "timestamp": self._now(),
+            "event": event,
+            "details": json.dumps(details or {}, ensure_ascii=False, allow_nan=False),
+            "simulation_mode": simulation_mode or self.simulation_mode,
+        }
+        with self.lock:
+            self.conn.execute(
+                "INSERT INTO events (timestamp, segment_id, event, details_json, simulation_mode) VALUES (?, ?, ?, ?, ?)",
+                (row["timestamp"], self._segment_id, event, row["details"], row["simulation_mode"]),
+            )
+            self.conn.commit()
+        return row
+
+    def append_server_sample(self, timestamp, telemetry):
+        ts = timestamp.isoformat() if hasattr(timestamp, "isoformat") else str(timestamp)
+        with self.lock:
+            self.conn.execute(
+                "INSERT INTO server_samples (timestamp, segment_id, payload_json) VALUES (?, ?, ?)",
+                (ts, self._segment_id, json.dumps(telemetry, ensure_ascii=False, allow_nan=False)),
+            )
+            self.conn.commit()
+
+    # ------------------------------------------------------------------ reads
+    @staticmethod
+    def _where_segment(segment_id):
+        return (" WHERE segment_id=?", (segment_id,)) if segment_id else ("", ())
+
+    def readings(self, segment_id=None, sensor_id=None, measurement=None, column=None, limit=2000):
+        clauses, params = [], []
+        if segment_id:
+            clauses.append("segment_id=?")
+            params.append(segment_id)
+        if sensor_id:
+            clauses.append("sensor_id=?")
+            params.append(sensor_id)
+        if measurement:
+            clauses.append("measurement=?")
+            params.append(measurement)
+        if column:
+            clauses.append("column_name=?")
+            params.append(column)
+        sql = "SELECT * FROM samples"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY id DESC"
+        if limit:
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        with self.lock:
+            rows = [dict(r) for r in self.conn.execute(sql, params).fetchall()]
+        rows.reverse()
+        result = []
+        for r in rows:
+            result.append({
+                "Timestamp": r["timestamp"],
+                "ReadTimestamp": r["read_at"] or "",
+                "SensorID": r["sensor_id"],
+                "SensorName": r["sensor_name"] or "",
+                "Location": r["location"] or "",
+                "SlaveID": "" if r["slave_id"] is None else str(r["slave_id"]),
+                "Channel": "" if r["channel"] is None else str(r["channel"]),
+                "Measurement": r["measurement"],
+                "Column": r["column_name"] or "",
+                "Value": "" if r["value"] is None else format(r["value"], ".15g"),
+                "Unit": r["unit"] or "",
+                "Quality": r["quality"] or "",
+                "SimulationMode": r["simulation_mode"] or "",
+            })
+        return result
+
+    def actions(self, segment_id=None, limit=2000):
+        sql = "SELECT payload_json FROM actions"
+        params = []
+        if segment_id:
+            sql += " WHERE segment_id=?"
+            params.append(segment_id)
+        sql += " ORDER BY timestamp DESC"
+        if limit:
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        with self.lock:
+            rows = self.conn.execute(sql, params).fetchall()
+        result = [json.loads(r["payload_json"]) for r in rows]
+        result.reverse()
+        return result
+
+    def events(self, segment_id=None, limit=2000):
+        sql = "SELECT * FROM events"
+        params = []
+        if segment_id:
+            sql += " WHERE segment_id=?"
+            params.append(segment_id)
+        sql += " ORDER BY id DESC"
+        if limit:
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        with self.lock:
+            rows = self.conn.execute(sql, params).fetchall()
+        result = [{
+            "timestamp": r["timestamp"],
+            "event": r["event"],
+            "details": r["details_json"] or "",
+            "simulation_mode": r["simulation_mode"] or "",
+        } for r in rows]
+        result.reverse()
+        return result
+
+    def wide(self, measurement, segment_id=None, limit=2000):
+        rows = self.readings(segment_id=segment_id, measurement=measurement, limit=limit)
+        columns = []
+        table = {}
+        order = []
+        for r in rows:
+            ts = r["Timestamp"]
+            if ts not in table:
+                table[ts] = {"Timestamp": ts}
+                order.append(ts)
+            col = r["Column"]
+            if col and col not in columns:
+                columns.append(col)
+            if col:
+                table[ts][col] = r["Value"]
+        result = []
+        for ts in order:
+            row = table[ts]
+            for col in columns:
+                row.setdefault(col, "")
+            result.append(row)
+        return result, columns
+
+    def aligned(self, segment_id=None, interval=5, stale_seconds=20, limit=2000):
+        readings = self.readings(segment_id=segment_id, limit=None)
+        actions = self.actions(segment_id=segment_id, limit=None)
+        if not readings:
+            return []
+        start = min(datetime.fromisoformat(r["ReadTimestamp"]) for r in readings if r["ReadTimestamp"])
+        end = max(datetime.fromisoformat(r["ReadTimestamp"]) for r in readings if r["ReadTimestamp"])
+        grid = []
+        t = start
+        while t <= end:
+            grid.append(t)
+            t += timedelta(seconds=interval)
+        rows = list(align_rows(readings, actions, grid, stale_seconds))
+        return rows[-limit:] if limit else rows
+
+    def latest_server_sample(self):
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT payload_json FROM server_samples ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        return json.loads(row["payload_json"]) if row else None
+
+    def server_history(self, limit=300):
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT payload_json FROM server_samples ORDER BY id DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        result = [json.loads(r["payload_json"]) for r in rows]
+        result.reverse()
+        return result
+
+    # ------------------------------------------------------------------ exports
+    def history_rows(self, name, segment_id=None, query=None, limit=300):
+        query = query or {}
+        if name == "readings.csv":
+            return self.readings(
+                segment_id=segment_id,
+                sensor_id=(query.get("sensor_id") or [None])[0],
+                measurement=(query.get("measurement") or [None])[0],
+                column=(query.get("column") or [None])[0],
+                limit=limit,
+            )
+        if name in MEASUREMENT_FILES.values():
+            measurement = next(k for k, v in MEASUREMENT_FILES.items() if v == name)
+            rows, _ = self.wide(measurement, segment_id=segment_id, limit=limit)
+            return rows
+        if name == "actions.csv":
+            return self.actions(segment_id=segment_id, limit=limit)
+        if name == "control_events.csv":
+            return self.events(segment_id=segment_id, limit=limit)
+        if name == "aligned_dataset.csv":
+            return self.aligned(
+                segment_id=segment_id,
+                interval=float(query.get("interval", [5])[0]),
+                stale_seconds=float(query.get("stale_seconds", [20])[0]),
+                limit=limit,
+            )
+        if name == "fan_speed_raw.csv":
+            return []
+        raise ValueError("CSV file not allowed")
+
+    def export_csv(self, name, segment_id=None, query=None, limit=None):
+        rows = self.history_rows(name, segment_id=segment_id, query=query, limit=limit)
+        if name == "readings.csv":
+            columns = DETAIL_COLUMNS
+        elif name == "actions.csv":
+            columns = ACTION_COLUMNS
+        elif name == "control_events.csv":
+            columns = EVENT_COLUMNS
+        elif name in MEASUREMENT_FILES.values():
+            measurement = next(k for k, v in MEASUREMENT_FILES.items() if v == name)
+            _, cols = self.wide(measurement, segment_id=segment_id, limit=limit)
+            columns = ("Timestamp", *cols)
+        elif name == "aligned_dataset.csv":
+            columns = list(rows[0].keys()) if rows else ("Timestamp",)
+        else:
+            columns = list(rows[0].keys()) if rows else ("Timestamp",)
+        output = io.StringIO()
+        writer = csv.DictWriter(output, fieldnames=list(columns), extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+        return output.getvalue().encode("utf-8")
+
+    def close(self):
+        with self.lock:
+            self.conn.commit()
+            self.conn.close()

@@ -3,6 +3,10 @@
 import * as THREE from 'three';
 import { sensorMap } from './sensor-map.js';
 
+const SERVER_ALARM_ID = 'server:thermal';
+const LEVEL_RANK = { normal: 0, fault: 1, warning: 2, critical: 3 };
+const LEVEL_TEXT = { normal: '正常', fault: '无数据', warning: '预警', critical: '告警' };
+
 export function createSensorOverlay({ host, camera }) {
   const layer = document.createElement('div');
   layer.className = 'twin-sensor-layer';
@@ -14,6 +18,7 @@ export function createSensorOverlay({ host, camera }) {
   const modeInput = document.getElementById('twinReadingMode');
   const typeInput = document.getElementById('twinReadingType');
   const sensorsInput = document.getElementById('twinSensors');
+  const allCardsInput = document.getElementById('twinAllCards');
 
   const items = [];
   let attachedModel = null;
@@ -23,6 +28,8 @@ export function createSensorOverlay({ host, camera }) {
   let selectedObject = null;
   let activePointId = null;
   let markerClosed = false;
+  let cardStack = 2;
+  let serverItem = null;
 
   // 按实际采样周期调整，例如每秒采样可暂用 15 秒。
   const STALE_MS = 15_000;
@@ -140,6 +147,250 @@ export function createSensorOverlay({ host, camera }) {
     return specs.map(spec => readPoint(data, config, spec));
   }
 
+  function thermalAlarms() {
+    return window.twinTelemetry?.data?.thermal_alarms ?? null;
+  }
+
+  function alarmLevelForItem(item, alarms) {
+    if (!alarms?.items?.length) return 'normal';
+
+    const specs = item.config.points?.length
+      ? item.config.points
+      : [{ sensorId: item.config.sensorId }];
+    const ids = new Set(specs.map(spec => spec.sensorId).filter(Boolean));
+    if (!ids.size) return 'normal';
+
+    let level = 'normal';
+    for (const alarm of alarms.items) {
+      if (!alarm || alarm.level === 'normal') continue;
+      const hit = (alarm.alert_sensor_ids?.length
+        ? alarm.alert_sensor_ids
+        : alarm.sensor_ids) || [];
+      if (!hit.some(id => ids.has(id))) continue;
+      if ((LEVEL_RANK[alarm.level] ?? 0) > (LEVEL_RANK[level] ?? 0)) {
+        level = alarm.level;
+      }
+    }
+    return level;
+  }
+
+  function applyAlarmClasses(item, alarms) {
+    const level = alarmLevelForItem(item, alarms);
+    for (const name of ['warning', 'critical', 'fault']) {
+      item.element.classList.toggle(`is-${name}`, level === name);
+    }
+  }
+
+  function renderServerAlarmRow(alarm) {
+    const row = document.createElement('div');
+    row.className = `twin-server-row is-${alarm.level || 'normal'}`;
+
+    const head = document.createElement('div');
+    head.className = 'twin-server-row-head';
+
+    const label = document.createElement('span');
+    label.className = 'twin-server-label';
+    label.textContent = alarm.label || alarm.key || '—';
+
+    const value = document.createElement('strong');
+    value.className = 'twin-server-value';
+    value.textContent = alarm.value == null
+      ? '—'
+      : `${Number(alarm.value).toFixed(1)}${alarm.unit || '°C'}`;
+
+    const tag = document.createElement('span');
+    tag.className = 'twin-server-tag';
+    tag.textContent = LEVEL_TEXT[alarm.level] || alarm.level || '';
+
+    head.append(label, value, tag);
+
+    const detail = document.createElement('small');
+    detail.className = 'twin-server-detail';
+    detail.textContent = [
+      alarm.detail,
+      alarm.level === 'normal' ? '' : alarm.threshold,
+    ].filter(Boolean).join(' · ');
+    row.title = detail.textContent;
+    row.append(head, detail);
+    return row;
+  }
+
+  function serverHistoryButtons(items) {
+    const buttons = [];
+    for (const alarm of items) {
+      if (!alarm.history) continue;
+
+      const button = document.createElement('button');
+      button.type = 'button';
+
+      if (alarm.history.kind === 'server') {
+        button.textContent = alarm.key === 'cpu' ? 'CPU 历史'
+          : alarm.key === 'gpu' ? 'GPU 历史' : '服务器历史';
+        button.addEventListener('click', event => {
+          event.stopPropagation();
+          window.serverHistoryPreset = alarm.history.metric || '';
+          document.getElementById('serverOpenHistory')?.click();
+        });
+      } else {
+        button.textContent = `${alarm.label}历史`;
+        button.addEventListener('click', event => {
+          event.stopPropagation();
+          window.dispatchEvent(new CustomEvent('sensor:history', {
+            detail: alarm.history,
+          }));
+        });
+      }
+      buttons.push(button);
+    }
+    return buttons;
+  }
+
+  function updateServerStatus(item, alarms) {
+    if (!item?.server) return;
+
+    const rows = Array.isArray(alarms?.items) ? alarms.items : [];
+    const level = alarms?.level || 'normal';
+    const counts = alarms?.counts || {};
+    const activeCount = (counts.critical || 0) + (counts.warning || 0) + (counts.fault || 0);
+
+    for (const name of ['normal', 'warning', 'critical', 'fault']) {
+      item.element.classList.toggle(`is-${name}`, level === name);
+    }
+    item.card.dataset.level = level;
+    item.marker.title = `服务器热状态：${LEVEL_TEXT[level] || level}`;
+    item.marker.setAttribute(
+      'aria-label',
+      `服务器热状态：${LEVEL_TEXT[level] || level}${activeCount > 1 ? `，${activeCount} 项异常` : ''}`,
+    );
+
+    const count = item.marker.querySelector('.twin-alarm-count');
+    if (count) {
+      count.hidden = activeCount <= 1;
+      count.textContent = String(activeCount);
+    }
+
+    const bang = item.marker.querySelector('.twin-alarm-svg text');
+    if (bang) bang.textContent = level === 'fault' ? '?' : '!';
+
+    item.values.replaceChildren(...rows.map(renderServerAlarmRow));
+    if (!rows.length) {
+      const empty = document.createElement('p');
+      empty.className = 'twin-server-empty';
+      empty.textContent = '等待服务器热状态数据';
+      item.values.append(empty);
+    }
+
+    const data = window.twinTelemetry?.data;
+    const server = data?.server_telemetry;
+    const source = server?.quality === 'simulated' || data?.sensor_mode === 'simulation'
+      ? '模拟数据' : '实测数据';
+    const updated = Number.isFinite(server?.timestamp)
+      ? new Date(server.timestamp).toLocaleTimeString('zh-CN') : '';
+    item.meta.textContent = rows.length
+      ? `${source}${updated ? ` · ${updated}` : ''}`
+      : '等待告警数据';
+
+    const buttons = serverHistoryButtons(rows);
+    item.actions.replaceChildren(...buttons);
+    item.actions.hidden = buttons.length === 0;
+  }
+
+  function createServerItem(model) {
+    const rack = model.getObjectByName('Rack_01') || model.getObjectByName('Server_01');
+    if (!rack) return null;
+
+    model.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(rack);
+    if (bounds.isEmpty()) return null;
+
+    const center = bounds.getCenter(new THREE.Vector3());
+    const world = new THREE.Vector3(center.x, bounds.max.y + 0.02, center.z);
+    const localPosition = rack.worldToLocal(world.clone());
+
+    const element = document.createElement('div');
+    element.className = 'twin-sensor twin-server-status is-normal';
+    element.dataset.measurement = 'temperature';
+
+    const marker = document.createElement('button');
+    marker.type = 'button';
+    marker.className = 'twin-alarm-marker';
+    marker.title = '服务器热状态';
+    marker.setAttribute('aria-label', '服务器热状态：正常');
+    marker.setAttribute('aria-expanded', 'false');
+    marker.innerHTML = `
+      <span class="twin-alarm-dot" aria-hidden="true"></span>
+      <svg class="twin-alarm-svg" viewBox="0 0 32 40" aria-hidden="true" focusable="false">
+        <path d="M16 2 L30 27 Q31 29 28.5 29 L18.5 29 L16 38 L13.5 29 L3.5 29 Q1 29 2 27 Z"></path>
+        <text x="16" y="24" text-anchor="middle">!</text>
+      </svg>
+      <span class="twin-alarm-count" hidden></span>`;
+
+    const card = document.createElement('div');
+    card.className = 'twin-sensor-card twin-server-card';
+    card.hidden = true;
+    card.dataset.level = 'normal';
+
+    const title = document.createElement('div');
+    title.className = 'twin-sensor-title';
+    title.textContent = '服务器热状态';
+
+    const values = document.createElement('div');
+    values.className = 'twin-server-rows';
+
+    const meta = document.createElement('small');
+    meta.className = 'twin-sensor-meta twin-server-meta';
+
+    const actions = document.createElement('div');
+    actions.className = 'twin-server-actions';
+
+    card.append(title, values, meta, actions);
+    element.append(marker, card);
+    layer.append(element);
+
+    const item = {
+      server: true,
+      config: {
+        id: SERVER_ALARM_ID,
+        label: '服务器热状态',
+        measurements: ['temperature'],
+        points: [],
+        confirmed: true,
+      },
+      object: rack,
+      localPosition,
+      element,
+      marker,
+      card,
+      values,
+      meta,
+      actions,
+      dragX: 0,
+      dragY: 0,
+    };
+
+    marker.addEventListener('click', event => {
+      event.stopPropagation();
+
+      if (modeInput.value === 'floating') {
+        if (card.parentElement === overview) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        else card.style.zIndex = ++cardStack;
+        return;
+      }
+
+      if (activePointId === item.config.id) {
+        activePointId = null;
+        markerClosed = true;
+      } else {
+        activePointId = item.config.id;
+        markerClosed = false;
+      }
+      modeInput.value = 'selected';
+    });
+
+    updateServerStatus(item, thermalAlarms());
+    return item;
+  }
+
   function updateReadings() {
     const mapping = sensorMap(window.twinTelemetry?.data);
     const signature = JSON.stringify(mapping);
@@ -148,7 +399,13 @@ export function createSensorOverlay({ host, camera }) {
       attach(attachedModel);
       return;
     }
+    const alarms = thermalAlarms();
     for (const item of items) {
+      if (item.server) {
+        updateServerStatus(item, alarms);
+        continue;
+      }
+
       const readings = readValues(item.config);
 
       item.values.replaceChildren(...readings.map(reading => {
@@ -180,6 +437,7 @@ export function createSensorOverlay({ host, camera }) {
       const unavailable = readings.every(r => r.value == null);
       item.element.classList.toggle('is-unavailable', unavailable);
       item.card.classList.toggle('is-unavailable', unavailable);
+      applyAlarmClasses(item, alarms);
     }
   }
 
@@ -187,6 +445,7 @@ export function createSensorOverlay({ host, camera }) {
     attachedModel = model;
     // 允许重新加载模型时重新建立标签。
     items.length = 0;
+    serverItem = null;
     overview.replaceChildren();
     layer.replaceChildren(overview);
 
@@ -200,18 +459,17 @@ export function createSensorOverlay({ host, camera }) {
         continue;
       }
 
-      const bounds = new THREE.Box3().setFromObject(object);
-      if (bounds.isEmpty()) continue;
-
-      const size = bounds.getSize(new THREE.Vector3());
-
-      // 先计算世界坐标，再转为对象局部坐标。
-      // 对象之后移动或旋转，标签仍可跟随。
-      const localPosition = new THREE.Vector3(
-        bounds.min.x + size.x * config.position[0],
-        bounds.min.y + size.y * config.position[1],
-        bounds.min.z + size.z * config.position[2]
-      );
+      const anchor = object.getObjectByName(`SensorAnchor__${config.group || config.sensorId}`);
+      const localPosition = new THREE.Vector3();
+      if (anchor) {
+        anchor.getWorldPosition(localPosition);
+      } else {
+        // 兼容未带测点锚点的旧版模型。
+        const bounds = new THREE.Box3().setFromObject(object);
+        if (bounds.isEmpty()) continue;
+        const size = bounds.getSize(new THREE.Vector3()).multiply(new THREE.Vector3(...config.position));
+        localPosition.copy(bounds.min).add(size);
+      }
       object.worldToLocal(localPosition);
 
       const element = document.createElement('div');
@@ -282,6 +540,12 @@ export function createSensorOverlay({ host, camera }) {
       marker.addEventListener('click', event => {
         event.stopPropagation();
 
+        if (modeInput.value === 'floating') {
+          if (card.parentElement === overview) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          else card.style.zIndex = ++cardStack;
+          return;
+        }
+
         if (activePointId === config.id) {
           // 再次点击同一个圆点：关闭卡片
           activePointId = null;
@@ -309,6 +573,12 @@ export function createSensorOverlay({ host, camera }) {
       };
       items.push(item);
       makeDraggable(item);
+    }
+
+    serverItem = createServerItem(model);
+    if (serverItem) {
+      items.push(serverItem);
+      makeDraggable(serverItem);
     }
 
     updateReadings();
@@ -367,8 +637,20 @@ export function createSensorOverlay({ host, camera }) {
     item.card.addEventListener('pointerdown', event => {
       // 按钮不触发拖拽，保证历史按钮可点
       if (event.target.closest('button')) return;
-      // 只允许拖“悬浮卡片”，列表里的卡片不拖
-      if (item.card.parentElement !== item.element) return;
+      const inGrid = modeInput.value === 'floating' && item.card.parentElement === overview;
+      if (inGrid) {
+        // 触屏可从标题拖出卡片，卡片其余区域仍可上下滚动。
+        if (event.pointerType === 'touch' && !event.target.closest('.twin-sensor-title')) return;
+        const hostRect = host.getBoundingClientRect();
+        const cardRect = item.card.getBoundingClientRect();
+        item.card.style.left = `${cardRect.left - hostRect.left}px`;
+        item.card.style.top = `${cardRect.top - hostRect.top}px`;
+        item.card.style.width = `${cardRect.width}px`;
+        layer.append(item.card);
+      } else if (item.card.parentElement !== item.element && item.card.parentElement !== layer) {
+        return;
+      }
+      item.card.style.zIndex = ++cardStack;
 
       drag = {
         id: event.pointerId,
@@ -405,11 +687,18 @@ export function createSensorOverlay({ host, camera }) {
   }
 
   modeInput.addEventListener('change', () => {
+    if (allCardsInput) allCardsInput.checked = modeInput.value === 'floating';
     activePointId = null;
     markerClosed = false;
   });
 
-  // “场景显示”里的总开关：默认关闭，打开后按当前显示方式展示测点。
+  allCardsInput?.addEventListener('change', () => {
+    modeInput.value = allCardsInput.checked ? 'floating' : 'selected';
+    activePointId = null;
+    markerClosed = !allCardsInput.checked;
+  });
+
+  // 圆点开关同时控制测点层，重新开启时沿用卡片模式。
   sensorsInput?.addEventListener('change', () => {
     if (!sensorsInput.checked) {
       activePointId = null;
@@ -424,6 +713,7 @@ export function createSensorOverlay({ host, camera }) {
     const height = host.clientHeight;
     const mode = modeInput.value;
     const type = typeInput.value;
+    const floating = mode === 'floating';
 
     // “场景显示”里的总开关关闭时，不显示任何测点标记和卡片。
     if (!(sensorsInput?.checked ?? true)) {
@@ -436,36 +726,34 @@ export function createSensorOverlay({ host, camera }) {
       return;
     }
 
-    // 多卡片采用可滚动列表，避免同一设备上的标签互相遮挡。
-    const useList = mode === 'all' || (mode === 'selected' && !activePointId);
+    const useList = floating || mode === 'all' || (mode === 'selected' && !activePointId);
     const markerDismissed = markerClosed && mode === 'selected';
     let anyCardVisible = false;
+    overview.classList.toggle('is-floating', floating);
 
     for (const item of items) {
-      const cardHost = useList ? overview : item.element;
-      // if (item.card.parentElement !== cardHost) cardHost.append(item.card);
-      // 切换卡片宿主时重置拖动偏移
-      // 点击圆点 → 卡片浮出 → 可以拖；
-      // 切到“全部开启”或点其他设备 → 卡片回到列表 → 偏移清零；
-      // 再点圆点 → 从原位置重新浮出。
+      const moved = floating && item.card.parentElement === layer;
+      const cardHost = moved ? layer : useList ? overview : item.element;
       if (item.card.parentElement !== cardHost) {
         cardHost.append(item.card);
-
-        // 卡片进入左侧列表时，清掉之前的拖动偏移
-        if (cardHost === overview) {
-          item.dragX = 0;
-          item.dragY = 0;
-          applyDrag(item);
-        }
+        item.card.style.left = '';
+        item.card.style.top = '';
+        item.card.style.width = '';
+        item.card.style.zIndex = '';
+        item.dragX = 0;
+        item.dragY = 0;
+        applyDrag(item);
       }
 
       const matchesType =
         type === 'all' ||
         (item.config.measurements ?? [item.config.measurement]).includes(type);
 
-      if (mode === 'none' || !matchesType || !isVisible(item.object)) {
+      const objectVisible = isVisible(item.object);
+      if (mode === 'none' || !matchesType || (!floating && !objectVisible)) {
         item.element.hidden = true;
         item.card.hidden = true;
+        item.marker.setAttribute('aria-expanded', 'false');
         continue;
       }
 
@@ -475,6 +763,7 @@ export function createSensorOverlay({ host, camera }) {
 
       // 隐藏摄像机视野之外的测点。
       const inView =
+        objectVisible &&
         Number.isFinite(projected.x) &&
         Number.isFinite(projected.y) &&
         projected.z >= -1 &&
@@ -483,12 +772,10 @@ export function createSensorOverlay({ host, camera }) {
         Math.abs(projected.y) <= 1;
 
       item.element.hidden = !inView;
-      if (!inView) { item.card.hidden = true; continue; }
-
-      item.element.style.left =
-        `${(projected.x * 0.5 + 0.5) * width}px`;
-      item.element.style.top =
-        `${(-projected.y * 0.5 + 0.5) * height}px`;
+      if (inView) {
+        item.element.style.left = `${(projected.x * 0.5 + 0.5) * width}px`;
+        item.element.style.top = `${(-projected.y * 0.5 + 0.5) * height}px`;
+      }
 
       // 点击玻璃/墙面的子网格时，也要匹配绑定在父组或房间对象上的测点。
       const selected = activePointId
@@ -497,17 +784,19 @@ export function createSensorOverlay({ host, camera }) {
           belongsTo(selectedObject, item.object);
 
       const showCard =
-        mode === 'all' ||
-        (mode === 'selected' && !markerClosed && selected);
+        floating || (inView && (mode === 'all' ||
+        (mode === 'selected' && !markerClosed && selected)));
 
-      if (showCard) anyCardVisible = true;
+      if (showCard && cardHost === overview) anyCardVisible = true;
       item.card.hidden = !showCard;
       item.marker.setAttribute('aria-expanded', String(showCard));
 
-      // 靠近窗口顶部时把卡片放到测点下方。
+      // 靠近窗口顶部，或卡片本身较高时，把卡片放到测点下方。
+      const anchorY = (-projected.y * 0.5 + 0.5) * height;
+      const cardHeight = item.card.hidden ? 0 : item.card.offsetHeight;
       item.element.classList.toggle(
         'card-below',
-        (-projected.y * 0.5 + 0.5) * height < 110
+        anchorY < Math.max(110, cardHeight + 20)
       );
     }
 

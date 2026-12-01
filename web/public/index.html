@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sensor Playground · 闭环实验室</title>
     <link rel="stylesheet" href="./style.css">
-    <link rel="stylesheet" href="./digital-twin.css?v=20261201-4">
+    <link rel="stylesheet" href="./digital-twin.css?v=20261202-alarm">
   </head>
   <body>
     <div id="login" class="login">
@@ -51,7 +51,7 @@
           <button class="active" data-page="monitor">01　实时监测</button>
           <button data-page="hvac">02　空调控制</button>
           <button data-page="policy">03　策略管理</button>
-          <button data-page="data">04　数据与动作</button>
+          <button data-page="data">04　运行数据</button>
 
         </nav>
         <div class="aside-foot">
@@ -118,12 +118,20 @@
                   玻璃围护与地面
                 </label>
                 <label>
+                  <input type="checkbox" data-twin-layer="Lab_Walls" checked>
+                  实验室外墙
+                </label>
+                <label>
                   <input type="checkbox" data-twin-layer="Equipment" checked>
                   设备
                 </label>
                 <label>
-                  <input type="checkbox" id="twinSensors" aria-label="显示所有温度/风速测点">
-                  温度/风速测点
+                  <input type="checkbox" id="twinSensors" aria-label="显示所有温度/风速测点" checked>
+                  传感器测点
+                </label>
+                <label>
+                  <input type="checkbox" id="twinAllCards" checked>
+                  展开全部测点卡片
                 </label>
                 <hr>
                 <strong>
@@ -139,14 +147,16 @@
                 </button>
                 <p id="twinDetails" class="muted"></p>
                 <p id="twinSelection">点击模型中的设备</p>
+                <a id="twinServerDetails" href="#serverOverview" hidden>查看服务器运行概览</a>
                 <hr>
 
                 <strong>测点读数</strong>
                 <label for="twinReadingMode">显示方式</label>
                 <select id="twinReadingMode">
-                  <option value="all">全部开启</option>
+                  <option value="floating" selected>全部卡片（可拖动）</option>
+                  <option value="all">列表查看</option>
                   <option value="none">全部关闭</option>
-                  <option value="selected" selected>点击查看</option>
+                  <option value="selected">点击查看</option>
                 </select>
 
                 <label for="twinReadingType">数值类型</label>
@@ -161,9 +171,58 @@
 
           </section>
 
+          <section id="serverOverview" class="panel server-overview" aria-labelledby="serverOverviewTitle">
+            <div class="server-overview-header">
+              <div>
+                <h2 id="serverOverviewTitle">服务器运行概览</h2>
+                <p class="server-model">浪潮 NF5468M6 <small>SERVER_01</small></p>
+                <p id="serverMetadata" class="server-meta"></p>
+              </div>
+              <div class="server-input-power">
+                <span>整机输入功率</span>
+                <strong id="serverPower">—</strong>
+              </div>
+              <div class="server-actions" hidden>
+                <span id="serverStatus" class="server-status">未采集</span>
+                <button type="button" id="serverOpenHistory" class="secondary">历史趋势</button>
+              </div>
+            </div>
+            <p id="serverAlerts" class="server-meta"></p>
+            <div class="server-components">
+              <section class="server-group" aria-labelledby="serverCpuTitle">
+                <h3 id="serverCpuTitle">CPU与内存</h3>
+                <div id="serverCpuSummary" class="server-summary"></div>
+                <div id="serverCpu" class="server-chip-grid"></div>
+              </section>
+              <section class="server-group" aria-labelledby="serverGpuTitle">
+                <h3 id="serverGpuTitle">GPU <small>NVIDIA L20 × 6</small></h3>
+                <div id="serverGpu" class="server-chip-grid"></div>
+              </section>
+            </div>
+            <section class="server-group server-cooling" aria-labelledby="serverFanTitle">
+              <h3 id="serverFanTitle">内部风扇 <small id="serverFanCount"></small></h3>
+              <div id="serverFans" class="server-fan-grid"></div>
+            </section>
+            <div class="server-peripherals">
+              <section><h3>存储</h3><div id="serverStorage"></div></section>
+              <section><h3>网络</h3><div id="serverNetwork"></div></section>
+            </div>
+          </section>
+          <dialog id="serverHistory" class="account-dialog wide-dialog" aria-labelledby="serverHistoryTitle">
+            <form method="dialog">
+              <div class="server-overview-header">
+                <h2 id="serverHistoryTitle">SERVER_01 历史趋势</h2>
+                <button type="submit" class="secondary">关闭</button>
+              </div>
+            </form>
+            <label>指标 <select id="serverHistoryMetric"></select></label>
+            <p id="serverHistoryStatus" class="muted" role="status"></p>
+            <canvas id="serverHistoryChart" role="img" aria-label="服务器测点历史趋势" hidden></canvas>
+          </dialog>
+
           <div id="metrics" class="metrics"></div>
 
-          <div class="panel">
+          <div class="panel" hidden>
             <div class="section-heading">
               <h2>温度与控制响应</h2>
               <label>
@@ -295,7 +354,8 @@
               </form>
 
               <form id="intervalForm" class="divider">
-                <label>采集周期 / 秒<input id="samplingInterval" type="number" min="0.1" step="0.1" required></label>
+                <label>传感器采集周期 / 秒<input id="samplingInterval" type="number" min="0.1" step="0.1" required></label>
+                <label>网页轮询周期 / 秒<input id="webPollInterval" type="number" min="0.1" max="86400" step="any" required disabled></label>
                 <label>控制周期 / 秒<input id="controlInterval" type="number" min="0.1" step="0.1" required></label>
                 <button class="secondary">更新周期</button>
 
@@ -484,7 +544,7 @@
     </dialog>
     <script src="./bootstrap.js?v=20261119-users1"></script>
     <script src="./urls.js?v=20261119-users1"></script>
-    <script src="./app.js?v=20261119-users1"></script>
-    <script src="./digital-twin.bundle.js?v=20261201-8" defer></script>
+    <script src="./app.js?v=20261202-storage"></script>
+    <script src="./digital-twin.bundle.js?v=20261202-alarm" defer></script>
   </body>
 </html>

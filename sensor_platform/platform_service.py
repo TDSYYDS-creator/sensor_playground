@@ -3,6 +3,7 @@ import argparse
 import asyncio
 from collections import deque
 from dataclasses import asdict
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
 import json
@@ -13,6 +14,7 @@ import threading
 import time
 from urllib.parse import urlparse, parse_qs
 from pymodbus.server import ModbusTcpServer
+from Servers.telemetry import LOG_PATH, simulated_sample
 from sensor_platform import config
 from sensor_platform.ac_driver import ACDriver
 from sensor_platform.ac_control.web_control import WebACControl
@@ -20,19 +22,21 @@ from sensor_platform.rs485_bus import SharedBus
 from sensor_platform.fan_speed.sensor import FanSpeedSensor
 from sensor_platform.ac_simulator import build_ac_context
 from sensor_platform.action_mapping import ActionMapping
-from sensor_platform.action_logger import ActionLogger
-from sensor_platform.alignment import build_dataset, read_csv
+from sensor_platform.action_logger import DatabaseActionLogger
 from sensor_platform.control_manager import ControlManager
-from sensor_platform.data_storage import CsvStorage, MEASUREMENT_FILES
+from sensor_platform.data_storage import MEASUREMENT_FILES
 from sensor_platform.device_registry import DeviceRegistry
+from sensor_platform.platform_storage import PlatformStorage
 from sensor_platform.modbus_client import ModbusClient
 from sensor_platform.platform_config import ROOT, load_settings, positive, utcnow
 from sensor_platform.policy_manager import PolicyManager, TEMPLATE
 from sensor_platform.polling import build_read_plan, poll_once
 from sensor_platform.room_environment import RoomEnvironment
 from sensor_platform.safety_manager import SafetyManager
+from sensor_platform.server_metrics import read_samples
 from sensor_platform.sensor_simulator import build_context, update_registers
 from sensor_platform.signal_generator import SignalGenerator
+from sensor_platform.thermal_alarms import evaluate_server_alarms
 
 CSV_FILES=set(MEASUREMENT_FILES.values())|{"fan_speed_raw.csv","readings.csv","actions.csv","control_events.csv","aligned_dataset.csv"}
 
@@ -50,12 +54,20 @@ class Runtime:
         self.readings=[]
         self.history=deque(maxlen=2000)
         self.worker_errors={}
-        self.storage=CsvStorage(config.output_dir,self.points,"simulated" if self.environment else "hardware")
-        self.logger=ActionLogger(self.storage.run_dir,"simulated" if self.environment else "hardware")
+        mode="simulated" if self.environment else "hardware"
+        self.storage=PlatformStorage(simulation_mode=mode)
+        self.config_hash=self.storage.save_snapshot("config",cfg)
+        self.device_hash=self.storage.save_snapshot("devices",self.registry.data) if self.registry else None
+        self.storage.save_snapshot("action_mapping",[
+            {"T_set":t,"fan_level":f,"infrared_code_id":c,"register_address":hex(r),"simulation_mode":mode}
+            for (t,f),(c,r) in self.mapping.table.items()
+        ])
+        self.data_dir=self.storage.db_path.parent
+        self.logger=DatabaseActionLogger(self.storage,mode)
         self.safety=SafetyManager(cfg["safety"],self.mapping)
         self.policies=PolicyManager(self.mapping,self.safety,self.logger)
         self.bus=SharedBus(cfg["cx_ir001"]) if cfg.get("fan_speed",{}).get("enabled") else None
-        self.wind=FanSpeedSensor(self.bus,cfg["fan_speed"],self.storage.run_dir) if self.bus else None
+        self.wind=FanSpeedSensor(self.bus,cfg["fan_speed"],self.data_dir) if self.bus else None
         if self.bus:
             self.cx=WebACControl(cfg["cx_ir001"],cfg["safety"],self.logger,
                                  factory=lambda port,baud,address,timeout: self.bus.device(address))
@@ -63,11 +75,22 @@ class Runtime:
             self.cx=WebACControl(cfg.get("cx_ir001", {}), cfg["safety"], self.logger)
         self.driver=ACDriver(cfg,self.mapping)
         self.control=ControlManager(self.driver,self.safety,self.policies,self.logger,self.environment)
-        (self.storage.run_dir/"settings_snapshot.json").write_text(json.dumps(cfg,indent=2),encoding="utf-8")
-        if self.registry:
-            (self.storage.run_dir/"devices_snapshot.json").write_text(json.dumps(self.registry.data,ensure_ascii=False,indent=2),encoding="utf-8")
-        (self.storage.run_dir/"action_mapping.json").write_text(json.dumps([{"T_set":t,"fan_level":f,"infrared_code_id":c,"register_address":hex(r),"simulation_mode":self.storage.simulation_mode} for (t,f),(c,r) in self.mapping.table.items()],indent=2),encoding="utf-8")
-        self.logger.event("runtime_started",run=self.storage.run_dir.name)
+        self.active_mode="manual"
+        self.active_policy_id="Manual"
+        self.active_policy_version=self.policies.version
+        self.active_parameters={}
+        self._switch_segment("manual","Manual",self.policies.version,{})
+        self.logger.event("runtime_started",segment_id=self.storage.segment_id)
+
+    def _switch_segment(self,mode,policy_id,policy_version,parameters):
+        self.active_mode=mode or "manual"
+        self.active_policy_id=policy_id or "Manual"
+        self.active_policy_version=policy_version or ""
+        self.active_parameters=dict(parameters or {})
+        return self.storage.ensure_segment(
+            self.active_mode,self.active_policy_id,self.active_policy_version,
+            self.active_parameters,config_hash=self.config_hash,device_hash=self.device_hash,
+        )
 
     def observation(self):
         with self.state_lock:
@@ -114,7 +137,8 @@ class Runtime:
                 if self.stop.wait(max(0,deadline-time.monotonic())): break
                 timestamp=utcnow()
                 readings,failed=poll_once(client,plan)
-                with self.data_lock: self.storage.append_cycle(timestamp,readings)
+                telemetry=self.server_telemetry()
+                with self.data_lock: self.storage.append_cycle(timestamp,readings,telemetry)
                 with self.state_lock:
                     self.readings=readings
                     self.history.append(self.observation())
@@ -132,14 +156,13 @@ class Runtime:
 
     def align(self):
         with self.align_lock:
-            with self.data_lock, self.logger.lock:
-                readings=read_csv(self.storage.run_dir/"readings.csv")
-                actions=read_csv(self.storage.run_dir/"actions.csv")
-            # Keep the potentially long grid calculation outside collection/action locks.
-            return build_dataset(self.storage.run_dir,self.cfg["sampling_interval"],self.cfg["safety"]["stale_seconds"],readings,actions)
-
-    def align_loop(self):
-        while not self.stop.wait(5): self.align()
+            rows=self.storage.aligned(
+                segment_id=None,
+                interval=self.cfg["sampling_interval"],
+                stale_seconds=self.cfg["safety"]["stale_seconds"],
+                limit=None,
+            )
+            return len(rows)
 
     def worker(self,name,target):
         try: target()
@@ -150,14 +173,25 @@ class Runtime:
 
     def status(self):
         obs=self.observation()
+        server_telemetry=self.server_telemetry()
         with self.state_lock:
             points=[{"sensor_id":r.point.sensor_id,"measurement":r.point.measurement,"column":r.point.column,"location":r.point.location,"unit":r.point.unit,"value":r.value,"quality":r.quality if (utcnow()-r.read_at).total_seconds()<=self.cfg["safety"]["stale_seconds"] else "stale","read_at":r.read_at.isoformat(),"slave_id":r.point.slave_id} for r in self.readings]
             if self.registry:
                 points=self.registry.status(self.readings,self.cfg["sensor_mode"],self.cfg["safety"]["stale_seconds"],utcnow())
+        thermal_alarms=evaluate_server_alarms(points,server_telemetry,self.cfg)
+        segment=self.storage.current_segment() or {}
         with self.control.lock:
-            return {"observation":obs,"points":points,"history":list(self.history)[-300:],"run":self.storage.run_dir.name,
+            return {"observation":obs,"points":points,"history":list(self.history)[-300:],
+                    "run":self.storage.segment_id or "",
+                    "segment_id":self.storage.segment_id or "",
+                    "mode":segment.get("mode") or self.active_mode,
+                    "policy_id":segment.get("policy_id") or self.active_policy_id,
+                    "policy_version":segment.get("policy_version") or self.active_policy_version,
+                    "deployment_started_at":segment.get("started_at"),
+                    "server_telemetry":server_telemetry,"thermal_alarms":thermal_alarms,
                     "control":{"policy":self.policies.selected,"version":self.policies.version,"parameters":self.policies.parameters,"automatic":self.control.automatic,"manual_override":self.control.manual_override,"action":asdict(self.control.current) if self.control.current else None,"uncertain":self.control.uncertain,"last_record":self.control.last_record},
-                    "intervals":{"sampling_interval":self.cfg["sampling_interval"],"control_interval":self.cfg["control_interval"]},
+                    "intervals":{"sampling_interval":self.cfg["sampling_interval"],"web_poll_interval":self.cfg["web_poll_interval"],
+                                 "control_interval":self.cfg["control_interval"]},
                     "cx_ir001":self.cx.status(),
                     "sensor_mode":self.cfg["sensor_mode"],
                     "sensor_profile":self.cfg["sensors"].get("profile","legacy"),
@@ -165,40 +199,72 @@ class Runtime:
                     "fan_speed":self.wind.status() if self.wind else {"enabled":False},
                     "actions":{"temperatures":self.mapping.temperatures,"fans":self.mapping.fans},"worker_errors":self.worker_errors}
 
-    def file_path(self,name,run=None):
-        if name not in CSV_FILES: raise ValueError("CSV file not allowed")
-        folder=self.storage.run_dir if not run else (config.output_dir/run).resolve()
-        if folder.parent!=config.output_dir.resolve() or not folder.is_dir(): raise ValueError("Invalid experiment")
-        path=(folder/name).resolve()
-        if path.parent!=folder.resolve(): raise ValueError("Invalid file")
-        return path
+    def server_telemetry(self):
+        try:
+            samples = read_samples(LOG_PATH)
+            latest = {**samples[0], "quality": "ok"} if samples else {"quality": "invalid"}
+        except FileNotFoundError:
+            latest = {"quality": "missing"}
+        except OSError:
+            latest = {"quality": "invalid"}
+        now = time.time()
+        if latest["quality"] == "ok":
+            if now - latest["timestamp"] / 1000 <= self.cfg["safety"]["stale_seconds"]:
+                return latest
+            latest["quality"] = "stale"
+        if self.cfg["sensor_mode"] == "simulation":
+            sample = simulated_sample(now, self.cfg["sampling_interval"])
+            return {"quality": "simulated", "timestamp": datetime.fromisoformat(sample["timestamp"]).timestamp() * 1000,
+                    "sample": sample}
+        return latest
+
+    def server_history(self):
+        rows=self.storage.server_history(300)
+        if rows:
+            return rows
+        try:
+            return read_samples(LOG_PATH,limit=300)
+        except OSError:
+            return []
 
     def post(self,path,data):
         c=self.control
         if path=="/ac/manual":
+            self._switch_segment("manual","Manual",self.policies.version,self.policies.parameters)
             return self.cx.execute(data)
         if path=="/manual":
             if self.cx.cfg.get("enabled"): raise ValueError("请使用真实空调手动控制面板")
+            self._switch_segment("manual","Manual",self.policies.version,self.policies.parameters)
             return c.manual(data["action"],self.observation())
         if path=="/control":
             if self.cx.cfg.get("enabled") and data.get("automatic"):
                 raise ValueError("CX-IR001 当前为手动接入，尚未启用自动控制")
             c.select(data["policy"],data.get("parameters"),data.get("automatic",False))
+            mode="manual" if self.policies.selected=="Manual" else "auto"
+            self._switch_segment(mode,self.policies.selected,self.policies.version,self.policies.parameters)
             return {"policy":self.policies.selected,"version":self.policies.version}
         if path=="/intervals":
             sampling=positive(data["sampling_interval"],"sampling_interval",0.1)
             control=positive(data["control_interval"],"control_interval",0.1)
+            web_poll=positive(data.get("web_poll_interval", self.cfg["web_poll_interval"]), "web_poll_interval", 0.1)
             if not self.environment and control<300: raise ValueError("Short intervals only permitted in simulation")
-            self.cfg.update(sampling_interval=sampling,control_interval=control)
-            self.logger.event("intervals_changed",sampling=sampling,control=control)
+            self.cfg.update(sampling_interval=sampling,web_poll_interval=web_poll,control_interval=control)
+            self.config_hash=self.storage.save_snapshot("config",self.cfg)
+            self._switch_segment(self.active_mode,self.active_policy_id,self.active_policy_version,self.active_parameters)
+            self.logger.event("intervals_changed",sampling=sampling,web_poll_interval=web_poll,control=control)
             return self.status()["intervals"]
         if path=="/policies/save":
             return self.policies.save(data["name"],data["source"],data.get("parameters",{}))
         if path=="/policies/deploy":
-            with c.lock: return self.policies.deploy(data["name"],data["version"],data.get("confirmed",False))
+            with c.lock:
+                deployed=self.policies.deploy(data["name"],data["version"],data.get("confirmed",False))
+                if self.policies.selected==data["name"]:
+                    self._switch_segment(self.active_mode,self.policies.selected,self.policies.version,self.policies.parameters)
+                return deployed
         if path=="/policies/deactivate":
             with c.lock:
                 c.select("Manual",{},False)
+                self._switch_segment("manual","Manual",self.policies.version,self.policies.parameters)
                 self.logger.event("policy_deactivated",name=data.get("name"))
             return {"policy":"Manual"}
         if path=="/align": return {"rows":self.align()}
@@ -240,19 +306,22 @@ def handler_for(runtime,token):
             try:
                 url=urlparse(self.path); q=parse_qs(url.query)
                 if url.path=="/status": result=runtime.status()
+                elif url.path=="/server-history":
+                    result={"rows":runtime.server_history()}
                 elif url.path=="/policies": result={"policies":runtime.policies.catalog(),"template":TEMPLATE}
                 elif url.path=="/policies/source": result={"source":runtime.policies.source(q.get("name",["RBC"])[0])}
-                elif url.path=="/runs": result={"runs":sorted([p.name for p in config.output_dir.iterdir() if p.is_dir()],reverse=True)}
+                elif url.path=="/runs": result={"runs":runtime.storage.segment_ids()}
                 elif url.path in ("/history","/download"):
                     name=q.get("file",["actions.csv"])[0]
-                    path=runtime.file_path(name,q.get("run",[None])[0])
+                    segment=q.get("run",[None])[0] or None
+                    limit=min(2000,max(1,int(q.get("limit",[300])[0])))
+                    if name=="aligned_dataset.csv":
+                        q.setdefault("interval",[str(runtime.cfg["sampling_interval"])])
+                        q.setdefault("stale_seconds",[str(runtime.cfg["safety"]["stale_seconds"])])
                     if url.path=="/download":
-                        self.reply(200,path.read_bytes(),"text/csv; charset=utf-8"); return
-                    rows=read_csv(path)
-                    if name=="readings.csv":
-                        for key,column in (("sensor_id","SensorID"),("measurement","Measurement"),("column","Column")):
-                            if key in q: rows=[r for r in rows if r.get(column)==q[key][0]]
-                    result={"rows":rows[-min(2000,max(1,int(q.get("limit",[300])[0]))):]}
+                        body=runtime.storage.export_csv(name,segment,q,limit=None)
+                        self.reply(200,body,"text/csv; charset=utf-8"); return
+                    result={"rows":runtime.storage.history_rows(name,segment,q,limit)}
                 else: self.reply(404,{"error":"Not found"}); return
                 self.reply(200,result)
             except (ValueError,KeyError,FileNotFoundError) as exc: self.reply(400,{"error":str(exc)})
@@ -296,12 +365,12 @@ async def serve(cfg):
                 await server.serve_forever(background=True)
         api=ThreadingHTTPServer((cfg["api"]["host"],cfg["api"]["port"]),handler_for(runtime,token))
         api.daemon_threads=True
-        targets=[("sampling",runtime.sample_loop),("control",runtime.control_loop),("alignment",runtime.align_loop),("api",api.serve_forever)]
+        targets=[("sampling",runtime.sample_loop),("control",runtime.control_loop),("api",api.serve_forever)]
         if runtime.wind: targets.append(("fan_speed",lambda: runtime.wind.run(runtime.stop)))
         for name,target in targets:
             t=threading.Thread(target=runtime.worker,args=(name,target),name=name,daemon=True)
             threads.append(t); t.start()
-        print(f"Python service ready; run={runtime.storage.run_dir.name}",flush=True)
+        print(f"Python service ready; segment={runtime.storage.segment_id}",flush=True)
         tick=cfg["simulation"]["tick"]
         step=0
         while not runtime.stop.is_set():
@@ -320,6 +389,7 @@ async def serve(cfg):
         runtime.align()
         runtime.logger.event("runtime_stopped")
         for server in servers: await server.shutdown()
+        runtime.storage.close()
 
 def main():
     parser=argparse.ArgumentParser()

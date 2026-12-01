@@ -282,3 +282,264 @@
 .twin-sensor-list .twin-sensor-card { position: relative; left: auto; top: auto; bottom: auto; transform: none; width: 178px; box-sizing: border-box; margin-bottom: 8px; }
 .twin-sensor-card.is-unavailable { border-color: #8396a1; background: rgba(35, 53, 64, 0.96); }
 @media (max-width: 600px) { .twin-sensor-list { width: 154px; } .twin-sensor-list .twin-sensor-card { width: 142px; } }
+
+.twin-sensor-list.is-floating:not([hidden]) {
+    display: grid;
+    width: min(354px, 62%);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+    align-content: start;
+    gap: 8px;
+    touch-action: pan-y;
+}
+
+.twin-sensor-list.is-floating .twin-sensor-card {
+    width: auto;
+    margin: 0;
+    cursor: grab;
+}
+
+.twin-sensor-list.is-floating .twin-sensor-title,
+.twin-sensor-layer > .twin-sensor-card {
+    touch-action: none;
+}
+
+.twin-sensor-layer > .twin-sensor-card {
+    bottom: auto;
+    transform: translate(var(--drag-x, 0px), var(--drag-y, 0px));
+}
+
+/* 服务器热状态：机柜顶部汇总标记 + 四行卡片 */
+.twin-server-status {
+    z-index: 3;
+}
+
+.twin-alarm-marker {
+    position: absolute;
+    left: -16px;
+    top: -40px;
+    width: 32px;
+    height: 40px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #fff;
+    cursor: pointer;
+    pointer-events: auto;
+    transform-origin: 50% 100%;
+}
+
+.twin-alarm-svg {
+    display: block;
+    width: 32px;
+    height: 40px;
+    overflow: visible;
+    filter: drop-shadow(0 3px 4px #0007);
+}
+
+.twin-alarm-svg path {
+    fill: #18c4d8;
+    stroke: #eaffff;
+    stroke-width: 1;
+}
+
+.twin-alarm-svg text {
+    fill: #fff;
+    font: 700 15px/1 system-ui, sans-serif;
+}
+
+.twin-alarm-dot {
+    display: none;
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: 11px;
+    height: 11px;
+    border: 1px solid #eaffff;
+    border-radius: 50%;
+    background: #18c4d8;
+    box-shadow: 0 0 8px #18c4d8aa;
+    transform: translate(-50%, 50%);
+}
+
+.twin-server-status.is-normal .twin-alarm-svg {
+    display: none;
+}
+
+.twin-server-status.is-normal .twin-alarm-dot {
+    display: block;
+}
+
+.twin-server-status.is-warning .twin-alarm-svg path {
+    fill: #f5a524;
+}
+
+.twin-server-status.is-critical .twin-alarm-svg path {
+    fill: #e5484d;
+}
+
+.twin-server-status.is-fault .twin-alarm-svg path {
+    fill: #8396a1;
+}
+
+.twin-server-status.is-critical .twin-alarm-svg {
+    animation: twin-alarm-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes twin-alarm-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.08); }
+}
+
+.twin-alarm-count {
+    position: absolute;
+    top: -1px;
+    right: -7px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border: 1px solid #b42318;
+    border-radius: 999px;
+    background: #fff;
+    color: #b42318;
+    font: 700 10px/14px system-ui, sans-serif;
+    text-align: center;
+    pointer-events: none;
+}
+
+.twin-alarm-count[hidden] {
+    display: none;
+}
+
+.twin-server-card {
+    width: 238px;
+}
+
+/* 服务器卡片在机柜顶部时放到右侧，避免挡住机柜和测点 */
+.twin-server-status.card-below .twin-server-card {
+    left: 20px;
+    transform: translate(var(--drag-x, 0px), var(--drag-y, 0px));
+}
+
+.twin-server-card[data-level="warning"] {
+    border-color: #f5a524;
+}
+
+.twin-server-card[data-level="critical"] {
+    border-color: #e5484d;
+}
+
+.twin-server-card[data-level="fault"] {
+    border-color: #8396a1;
+}
+
+.twin-server-rows {
+    display: grid;
+    gap: 2px;
+    margin-top: 6px;
+}
+
+.twin-server-row {
+    padding: 5px 0;
+    border-top: 1px solid #ffffff1f;
+}
+
+.twin-server-row:first-child {
+    padding-top: 0;
+    border-top: 0;
+}
+
+.twin-server-row-head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.twin-server-label {
+    flex: 1;
+    font-size: 11px;
+    color: #c6e4ea;
+}
+
+.twin-server-value {
+    font-size: 15px;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.twin-server-tag {
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #ffffff1a;
+    color: #c6e4ea;
+    font-size: 10px;
+    line-height: 16px;
+    white-space: nowrap;
+}
+
+.twin-server-row.is-warning .twin-server-tag {
+    background: #f5a524;
+    color: #231a05;
+}
+
+.twin-server-row.is-critical .twin-server-tag {
+    background: #e5484d;
+    color: #fff;
+}
+
+.twin-server-row.is-fault .twin-server-tag {
+    background: #8396a1;
+    color: #101c27;
+}
+
+.twin-server-detail {
+    display: block;
+    margin-top: 2px;
+    color: #c6e4ea;
+    font-size: 10px;
+    line-height: 1.35;
+}
+
+.twin-server-meta {
+    display: block;
+}
+
+.twin-server-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.twin-server-actions[hidden] {
+    display: none;
+}
+
+.twin-server-empty {
+    margin: 6px 0 0;
+    color: #c6e4ea;
+    font-size: 11px;
+}
+
+/* 进/出风等已有点位：异常时只加光环，不放大三角，避免遮挡 */
+.twin-sensor.is-warning .twin-sensor-marker {
+    box-shadow: 0 0 0 3px #f5a52466, 0 0 10px #f5a524;
+}
+
+.twin-sensor.is-critical .twin-sensor-marker {
+    border-color: #fff;
+    background: #e5484d;
+    box-shadow: 0 0 0 4px #e5484d55, 0 0 12px #e5484d;
+}
+
+.twin-sensor.is-fault .twin-sensor-marker {
+    border-style: dashed;
+    background: #8396a1;
+    box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .twin-server-status.is-critical .twin-alarm-svg {
+        animation: none;
+    }
+}
