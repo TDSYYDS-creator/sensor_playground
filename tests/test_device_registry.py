@@ -34,10 +34,13 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual({d['address'] for d in self.registry.devices.values()}, set(range(1,31)))
         self.assertEqual({p['module_id'] for p in self.registry.data['probes'][:10]}, {'DEV_26'})
         self.assertEqual({p['module_id'] for p in self.registry.data['probes'][10:]}, {'DEV_25'})
-        self.assertTrue(all(p['channel'] is None for p in self.registry.data['probes']))
+        self.assertEqual(
+            [p['channel'] for p in self.registry.data['probes']],
+            [*range(1,11),*range(1,9)],
+        )
         points = self.registry.measurements('simulation')
-        self.assertEqual(len(points),19)
-        self.assertEqual({p.slave_id for p in points},set(range(2,9))|set(range(19,25)))
+        self.assertEqual(len(points),37)
+        self.assertEqual({p.slave_id for p in points},set(range(2,9))|set(range(19,27)))
         self.assertEqual({p.slave_id for p in self.registry.measurements('hardware')},{2,3,19})
 
     def test_manual_examples_and_fault_do_not_pollute_csv(self):
@@ -77,7 +80,8 @@ class RegistryTests(unittest.TestCase):
 
     def test_pending_points_never_gain_simulated_values(self):
         rows=self.registry.status([], 'simulation',20,utcnow())
-        self.assertEqual(sum(p['quality']=='channel_pending' for p in rows),18)
+        self.assertEqual(sum(p['quality']=='channel_pending' for p in rows),0)
+        self.assertEqual(sum(p['binding_status']=='ready' for p in rows),37)
         self.assertTrue(all(p['value'] is None for p in rows))
         self.assertTrue(all(p['quality']=='protocol_pending' for p in rows if p['measurement'] in ('power','door','co2','illuminance')))
 

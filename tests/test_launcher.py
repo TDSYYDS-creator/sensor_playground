@@ -1,11 +1,12 @@
 """Verify launcher ownership survives stale files and releases after a crash."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 
-from launch import acquire_launcher_lock
+from launch import ChildJob, acquire_launcher_lock
 from sensor_platform.platform_config import ROOT
 
 
@@ -23,6 +24,20 @@ class LauncherLockTests(unittest.TestCase):
         self.lock_path.touch()
         acquire_launcher_lock(self.lock_path).close()
         acquire_launcher_lock(self.lock_path).close()
+
+    @unittest.skipUnless(os.name=="nt","Windows job objects only")
+    def test_job_kills_child_when_launcher_handle_closes(self):
+        child=subprocess.Popen([sys.executable,"-c","import time; time.sleep(30)"])
+        job=ChildJob()
+        self.addCleanup(job.close)
+        try:
+            if not job.assign(child):
+                self.skipTest("job assignment unavailable")
+            job.close()
+            self.assertIsNotNone(child.wait(timeout=5))
+        finally:
+            if child.poll() is None: child.kill()
+            child.wait(timeout=5)
 
     def test_running_owner_is_protected_and_crashed_owner_is_released(self):
         code=("from pathlib import Path; import sys,time; "

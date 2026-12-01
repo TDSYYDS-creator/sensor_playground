@@ -2,7 +2,8 @@
   "version": 1,
   "source": "地址.xlsx / Sheet1 (2)",
   "direction_rule": "房间以前门向内看为准；设备左右以正面对设备为准。",
-  "module_assignment_source": "用户确认：8 路接贴片，16 路接棒状 PT100；逐通道对应尚未提供。",
+  "module_assignment_source": "用户确认：8 路接贴片，16 路接棒状 PT100；逐通道对应按表格顺序预分配，待现场核对。",
+  "pt100_channel_preset": "通道为预分配占位：PT_01-PT_10 -> DEV_26 通道1-10；PT_11-PT_18 -> DEV_25 通道1-8。现场接线核对前 installed 保持 false。",
   "devices": [
     {
       "id": "DEV_01",
@@ -379,7 +380,7 @@
       "id": "PT_01",
       "name": "空调进风左",
       "module_id": "DEV_26",
-      "channel": null,
+      "channel": 1,
       "installed": false,
       "role": "return_temperature",
       "source_row": 27,
@@ -397,7 +398,7 @@
       "id": "PT_02",
       "name": "空调进风右",
       "module_id": "DEV_26",
-      "channel": null,
+      "channel": 2,
       "installed": false,
       "role": "return_temperature",
       "source_row": 28,
@@ -415,7 +416,7 @@
       "id": "PT_03",
       "name": "空调出风左",
       "module_id": "DEV_26",
-      "channel": null,
+      "channel": 3,
       "installed": false,
       "role": "supply_temperature",
       "source_row": 29,
@@ -433,7 +434,7 @@
       "id": "PT_04",
       "name": "空调出风右",
       "module_id": "DEV_26",
-      "channel": null,
+      "channel": 4,
       "installed": false,
       "role": "supply_temperature",
       "source_row": 30,
@@ -451,7 +452,7 @@
       "id": "PT_05",
       "name": "服务器进风左",
       "module_id": "DEV_26",
-      "channel": null,
+      "channel": 5,
       "installed": false,
       "role": "server_inlet_temperature",
       "source_row": 31
@@ -460,7 +461,7 @@
       "id": "PT_06",
       "name": "服务器进风右",
       "module_id": "DEV_26",
-      "channel": null,
+      "channel": 6,
       "installed": false,
       "role": "server_inlet_temperature",
       "source_row": 32
@@ -469,7 +470,7 @@
       "id": "PT_07",
       "name": "服务器出风左",
       "module_id": "DEV_26",
-      "channel": null,
+      "channel": 7,
       "installed": false,
       "role": "server_outlet_temperature",
       "source_row": 33
@@ -478,7 +479,7 @@
       "id": "PT_08",
       "name": "服务器出风左中",
       "module_id": "DEV_26",
-      "channel": null,
+      "channel": 8,
       "installed": false,
       "role": "server_outlet_temperature",
       "source_row": 34
@@ -487,7 +488,7 @@
       "id": "PT_09",
       "name": "服务器出风右中",
       "module_id": "DEV_26",
-      "channel": null,
+      "channel": 9,
       "installed": false,
       "role": "server_outlet_temperature",
       "source_row": 35
@@ -496,7 +497,7 @@
       "id": "PT_10",
       "name": "服务器出风右",
       "module_id": "DEV_26",
-      "channel": null,
+      "channel": 10,
       "installed": false,
       "role": "server_outlet_temperature",
       "source_row": 36
@@ -505,7 +506,7 @@
       "id": "PT_11",
       "name": "房间地板1",
       "module_id": "DEV_25",
-      "channel": null,
+      "channel": 1,
       "installed": false,
       "role": "surface_temperature",
       "source_row": 37
@@ -514,7 +515,7 @@
       "id": "PT_12",
       "name": "房间地板2",
       "module_id": "DEV_25",
-      "channel": null,
+      "channel": 2,
       "installed": false,
       "role": "surface_temperature",
       "source_row": 38
@@ -523,7 +524,7 @@
       "id": "PT_13",
       "name": "玻璃墙壁左1",
       "module_id": "DEV_25",
-      "channel": null,
+      "channel": 3,
       "installed": false,
       "role": "surface_temperature",
       "source_row": 39
@@ -532,7 +533,7 @@
       "id": "PT_14",
       "name": "玻璃墙壁左2",
       "module_id": "DEV_25",
-      "channel": null,
+      "channel": 4,
       "installed": false,
       "role": "surface_temperature",
       "source_row": 40
@@ -541,7 +542,7 @@
       "id": "PT_15",
       "name": "玻璃墙壁右1",
       "module_id": "DEV_25",
-      "channel": null,
+      "channel": 5,
       "installed": false,
       "role": "surface_temperature",
       "source_row": 41
@@ -550,7 +551,7 @@
       "id": "PT_16",
       "name": "玻璃墙壁右2",
       "module_id": "DEV_25",
-      "channel": null,
+      "channel": 6,
       "installed": false,
       "role": "surface_temperature",
       "source_row": 42
@@ -559,7 +560,7 @@
       "id": "PT_17",
       "name": "玻璃墙壁顶1",
       "module_id": "DEV_25",
-      "channel": null,
+      "channel": 7,
       "installed": false,
       "role": "surface_temperature",
       "source_row": 43
@@ -568,7 +569,7 @@
       "id": "PT_18",
       "name": "玻璃墙壁顶2",
       "module_id": "DEV_25",
-      "channel": null,
+      "channel": 8,
       "installed": false,
       "role": "surface_temperature",
       "source_row": 44

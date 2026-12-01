@@ -35,6 +35,90 @@ def resolve_node():
         return str(Path(candidate).resolve())
     raise SystemExit("Node.js >=20 not found. Set PLAYGROUND_NODE to node.exe, or install Node.js >=20 and reopen PowerShell.")
 
+class ChildJob:
+    """Windows Job Object: kill child processes if this launcher exits unexpectedly.
+
+    A normal Ctrl+C runs the finally block below. If the launcher is killed or its
+    terminal is closed, Windows still closes the job handle and terminates the
+    Python service and Node dashboard with it, so port 3000 cannot stay orphaned.
+    The class is deliberately best-effort: unsupported platforms and assignment
+    failures fall back to the existing explicit shutdown path.
+    """
+
+    def __init__(self):
+        self.handle=None
+        self._kernel32=None
+        if os.name!="nt":return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class BasicLimit(ctypes.Structure):
+                _fields_=[("PerProcessUserTimeLimit",wintypes.LARGE_INTEGER),
+                          ("PerJobUserTimeLimit",wintypes.LARGE_INTEGER),
+                          ("LimitFlags",wintypes.DWORD),
+                          ("MinimumWorkingSetSize",ctypes.c_size_t),
+                          ("MaximumWorkingSetSize",ctypes.c_size_t),
+                          ("ActiveProcessLimit",wintypes.DWORD),
+                          ("Affinity",ctypes.c_size_t),
+                          ("PriorityClass",wintypes.DWORD),
+                          ("SchedulingClass",wintypes.DWORD)]
+
+            class IoCounters(ctypes.Structure):
+                _fields_=[("ReadOperationCount",ctypes.c_ulonglong),
+                          ("WriteOperationCount",ctypes.c_ulonglong),
+                          ("OtherOperationCount",ctypes.c_ulonglong),
+                          ("ReadTransferCount",ctypes.c_ulonglong),
+                          ("WriteTransferCount",ctypes.c_ulonglong),
+                          ("OtherTransferCount",ctypes.c_ulonglong)]
+
+            class ExtendedLimit(ctypes.Structure):
+                _fields_=[("BasicLimitInformation",BasicLimit),
+                          ("IoInfo",IoCounters),
+                          ("ProcessMemoryLimit",ctypes.c_size_t),
+                          ("JobMemoryLimit",ctypes.c_size_t),
+                          ("PeakProcessMemoryUsed",ctypes.c_size_t),
+                          ("PeakJobMemoryUsed",ctypes.c_size_t)]
+
+            kernel32=ctypes.WinDLL("kernel32",use_last_error=True)
+            kernel32.CreateJobObjectW.restype=wintypes.HANDLE
+            kernel32.SetInformationJobObject.argtypes=[wintypes.HANDLE,ctypes.c_int,ctypes.c_void_p,wintypes.DWORD]
+            kernel32.SetInformationJobObject.restype=wintypes.BOOL
+            kernel32.AssignProcessToJobObject.argtypes=[wintypes.HANDLE,wintypes.HANDLE]
+            kernel32.AssignProcessToJobObject.restype=wintypes.BOOL
+            kernel32.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+            kernel32.OpenProcess.restype=wintypes.HANDLE
+            kernel32.CloseHandle.argtypes=[wintypes.HANDLE]
+            kernel32.CloseHandle.restype=wintypes.BOOL
+
+            handle=kernel32.CreateJobObjectW(None,None)
+            if not handle:return
+            info=ExtendedLimit()
+            info.BasicLimitInformation.LimitFlags=0x00002000  # KILL_ON_JOB_CLOSE
+            if not kernel32.SetInformationJobObject(handle,9,ctypes.byref(info),ctypes.sizeof(info)):
+                kernel32.CloseHandle(handle)
+                return
+            self._kernel32=kernel32
+            self.handle=handle
+        except (ImportError,OSError,AttributeError):
+            self.handle=None
+            self._kernel32=None
+
+    def assign(self,process):
+        if not self.handle or not self._kernel32:return False
+        handle=self._kernel32.OpenProcess(0x0100|0x0001,False,process.pid)  # SET_QUOTA | TERMINATE
+        if not handle:return False
+        try:
+            return bool(self._kernel32.AssignProcessToJobObject(self.handle,handle))
+        finally:
+            self._kernel32.CloseHandle(handle)
+
+    def close(self):
+        if self.handle and self._kernel32:
+            self._kernel32.CloseHandle(self.handle)
+            self.handle=None
+
+
 def acquire_launcher_lock(path):
     """Let the OS release ownership on exit, including crashes and reboots.
 
@@ -104,6 +188,7 @@ def main():
     instance=secrets.token_hex(12)  # Public process identity, separate from authentication secrets.
     env=os.environ.copy(); env.update(PLAYGROUND_API_TOKEN=token,PLAYGROUND_WEB_PASSWORD=password,PLAYGROUND_CONFIG=args.config,PLAYGROUND_INSTANCE_ID=instance,PYTHONUNBUFFERED="1")
     children=[]
+    job=ChildJob()
     session=runtime/"session.json"
     web_log=None
     web_log_path=ROOT/'logs'/'dashboard.log'
@@ -111,6 +196,7 @@ def main():
         check_web_port(cfg['web']['host'],cfg['web']['port'])
         service=subprocess.Popen([sys.executable,"-m","sensor_platform.platform_service","--config",args.config],cwd=ROOT,env=env)
         children.append(service)
+        job.assign(service)
         ready=False
         for _ in range(100):
             if service.poll() is not None: raise RuntimeError("Python service exited during startup")
@@ -124,6 +210,7 @@ def main():
         web_log=web_log_path.open('wb')
         web=subprocess.Popen([node,str(ROOT/"web"/"server.js")],cwd=ROOT,env=env,creationflags=flags,stdout=web_log,stderr=subprocess.STDOUT)
         children.append(web)
+        job.assign(web)
         web_host_for_check="127.0.0.1" if cfg["web"]["host"] in ("0.0.0.0","::") else cfg["web"]["host"]
         web_ready=False
         for _ in range(150):
@@ -169,6 +256,7 @@ def main():
         session.unlink(missing_ok=True)
         if web_log is not None: web_log.close()
         lock.close()
+        job.close()
         print("Platform stopped.",flush=True)
 
 if __name__=="__main__": main()

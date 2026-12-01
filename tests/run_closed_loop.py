@@ -63,8 +63,8 @@ def main():
             time.sleep(.5)
             status=call('/status');run=status['run']
             if cfg['sensors']['profile']=='site':
-                check('Site registry exposes 51 points; only 19 configured readings are simulated',len(status['points'])==51 and sum(p['quality']=='ok' for p in status['points'])==19)
-                check('Unbound PT100 and unknown protocols remain empty',all(p['value'] is None for p in status['points'] if p['binding_status']!='ready'))
+                check('Site registry exposes 51 points; 37 configured readings are simulated',len(status['points'])==51 and sum(p['quality']=='ok' for p in status['points'])==37)
+                check('Preset PT100 channels produce values; unknown protocols remain empty',all(p['value'] is not None for p in status['points'] if p['sensor_id'].startswith('PT_')) and all(p['value'] is None for p in status['points'] if p['binding_status']=='protocol_pending'))
                 point_history=call('/history?file=readings.csv&sensor_id=DEV_19&measurement=temperature&column=DEV_19&limit=10')['rows']
                 check('Point history filters identity and measurement before limiting',bool(point_history) and all(r['SensorID']=='DEV_19' and r['Measurement']=='temperature' for r in point_history))
                 (runtime/'site_status_fixture.json').write_text(json.dumps(status,ensure_ascii=False),encoding='utf-8')

@@ -40,7 +40,7 @@ const {contentSecurityPolicy}=require('./security');
   await page.addScriptTag({url:'/app.js'});
   await page.evaluate(s=>renderStatus(s),snapshot);
   assert.equal(await page.locator('#deviceRows tr').count(),51);
-  assert.match(await page.locator('#deviceRows').textContent(),/通道待绑定/);
+  assert.doesNotMatch(await page.locator('#deviceRows').textContent(),/通道待绑定/);
   assert.match(await page.locator('#connection').textContent(),/模拟数据/);
   await page.locator('#twinReadingMode').selectOption('all');
   await page.waitForTimeout(200);
@@ -60,7 +60,7 @@ const {contentSecurityPolicy}=require('./security');
   await page.locator('#historyTable').getByText('10.80 m/s').waitFor();
   assert(requests.some(u=>u.searchParams.get('sensor_id')==='DEV_08' && u.searchParams.get('measurement')==='velocity' && u.searchParams.get('column')==='DEV_08'));
   await page.locator('nav button[data-page="monitor"]').click();
-  console.log('PASS site inventory, source labels, missing channels, zero/stale readings, hide-all and point history');
+  console.log('PASS site inventory, source labels, preset channels, zero/stale readings, hide-all and point history');
  }
  await page.locator('.twin-panel').screenshot({path:'outputs/twin-browser.png'});
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(300);assert((await page.locator('.twin-panel').boundingBox()).width<=390);
