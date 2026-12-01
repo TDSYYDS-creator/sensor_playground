@@ -343,8 +343,26 @@ function renderStatus(s) {
     ['门状态', o.door_open === null ? null : o.door_open, '0关 / 1开']
   ];
   $('metrics').innerHTML = m.map(([label, v, unit]) => `<article class="metric"><p>${label}</p><strong>${number(v, unit === 'W' || label === '门状态' ? 0 : 1)}</strong><small>${unit}</small></article>`).join('');
-  $('connection').textContent = Object.keys(s.worker_errors).length ? '部分模块故障' : o.healthy ? `● 观测正常 · ${s.sensor_mode === 'simulation' ? '模拟数据' : '实测数据'}` : '● 观测缺失 / 保护中';
-  $('connection').className = 'status' + (o.healthy ? '' : ' error');
+
+  // 设置观测正常/异常判断
+  // $('connection').textContent = Object.keys(s.worker_errors).length ? '部分模块故障' : o.healthy ? `● 观测正常` : '● 观测异常';
+  // $('connection').className = 'status' + (o.healthy ? '' : ' error');
+
+  const hasWorkerErrors = Object.keys(s.worker_errors).length > 0;
+  const doorIsOpen = o.door_open === 1;
+
+  const connection = $('connection');
+  connection.textContent = hasWorkerErrors
+    ? '● 部分模块故障'
+    : doorIsOpen
+      ? '● 观测异常 · 机房门已打开'
+      : o.healthy
+        ? '● 观测正常'
+        : '● 观测异常';
+  connection.className =
+    hasWorkerErrors || doorIsOpen || !o.healthy ? 'status error' : 'status';
+
+
   // 北京时间
   $('clock').textContent = new Date(o.timestamp).toLocaleString('zh-CN', {
     timeZone: 'Asia/Shanghai',

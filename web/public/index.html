@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sensor Playground · 闭环实验室</title>
     <link rel="stylesheet" href="./style.css">
-    <link rel="stylesheet" href="./digital-twin.css">
+    <link rel="stylesheet" href="./digital-twin.css?v=20261201-4">
   </head>
   <body>
     <div id="login" class="login">
@@ -57,8 +57,6 @@
         <div class="aside-foot">
           38 个物理设备 · 48 个测点
           <br>
-          共享 RC 热模型
-          <br>
           <div id="currentUserLabel"></div>
           <button id="changePasswordFromShell" class="quiet">修改密码</button>
           <br>
@@ -73,7 +71,7 @@
 
         <header>
           <div>
-            <span class="eyebrow">CLOSED-LOOP CONTROL LAB</span>
+            <!-- <span class="eyebrow">CLOSED-LOOP CONTROL LAB</span> -->
             <h1 id="pageTitle">实时监测</h1>
           </div>
           <div><span id="connection" class="status">连接中</span>
@@ -122,6 +120,10 @@
                 <label>
                   <input type="checkbox" data-twin-layer="Equipment" checked>
                   设备
+                </label>
+                <label>
+                  <input type="checkbox" id="twinSensors" aria-label="显示所有温度/风速测点">
+                  温度/风速测点
                 </label>
                 <hr>
                 <strong>
@@ -483,6 +485,6 @@
     <script src="./bootstrap.js?v=20261119-users1"></script>
     <script src="./urls.js?v=20261119-users1"></script>
     <script src="./app.js?v=20261119-users1"></script>
-    <script src="./digital-twin.bundle.js?v=20261128-1" defer></script>
+    <script src="./digital-twin.bundle.js?v=20261201-8" defer></script>
   </body>
 </html>

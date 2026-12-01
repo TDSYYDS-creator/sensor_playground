@@ -13,6 +13,7 @@ export function createSensorOverlay({ host, camera }) {
 
   const modeInput = document.getElementById('twinReadingMode');
   const typeInput = document.getElementById('twinReadingType');
+  const sensorsInput = document.getElementById('twinSensors');
 
   const items = [];
   let attachedModel = null;
@@ -21,6 +22,7 @@ export function createSensorOverlay({ host, camera }) {
 
   let selectedObject = null;
   let activePointId = null;
+  let markerClosed = false;
 
   // 按实际采样周期调整，例如每秒采样可暂用 15 秒。
   const STALE_MS = 15_000;
@@ -41,56 +43,15 @@ export function createSensorOverlay({ host, camera }) {
     return false;
   }
 
-  function readValue(config) {
-    const snapshot = window.twinTelemetry;
-    const data = snapshot?.data;
-
-    if (!data) {
-      return { value: null, message: '等待数据' };
-    }
-
-    // 即使接口停止更新，也不能一直展示旧数值。
-    if (Date.now() - snapshot.receivedAt > STALE_MS) {
-      return { value: null, message: '连接数据已过期' };
-    }
-
-    let point;
-
-    if (config.source === 'fan_speed') {
-      if (!data.fan_speed?.enabled) {
-        return { value: null, message: '未启用' };
-      }
-
-      point = {
-        ...data.fan_speed,
-        read_at: data.fan_speed.timestamp,
-      };
-    } else {
-      if (!config.sensorId) {
-        return { value: null, message: '未绑定传感器' };
-      }
-
-      const channel = config.channel ?? 1;
-      const column = config.column ?? (
-        channel === 1
-          ? config.sensorId
-          : `${config.sensorId}_CH${channel}`
-      );
-
-      point = (data.points ?? []).find(p =>
-        p.sensor_id === config.sensorId &&
-        p.measurement === config.measurement &&
-        p.column === column
-      );
-    }
-
+  function readRawPoint(point, spec, staleSeconds) {
     if (!point) {
-      return { value: null, message: '没有对应测点' };
+      return { ...spec, value: null, message: '没有对应测点' };
     }
 
     if (point.quality !== 'ok') {
       const labels = {channel_pending:'通道待绑定',protocol_pending:'协议待补充',not_installed:'安装待确认',waiting:'等待采样',disabled:'已停用',sensor_fault:'探头断线或故障',stale:'采样已过期'};
       return {
+        ...spec,
         value: null,
         message: labels[point.quality] ?? `数据不可用：${point.quality ?? 'unknown'}`,
       };
@@ -101,24 +62,82 @@ export function createSensorOverlay({ host, camera }) {
       String(point.value).trim() === '' ||
       !Number.isFinite(Number(point.value))
     ) {
-      return { value: null, message: '无有效数值' };
+      return { ...spec, value: null, message: '无有效数值' };
     }
 
     const sampleTime = Date.parse(point.read_at);
 
     // 不将时间未知的读数当作“当前值”。
     if (!Number.isFinite(sampleTime)) {
-      return { value: null, message: '采样时间未知' };
+      return { ...spec, value: null, message: '采样时间未知' };
     }
 
-    if (Date.now() - sampleTime > (data.stale_seconds ?? 15) * 1000) {
-      return { value: null, message: '采样已过期' };
+    if (Date.now() - sampleTime > (staleSeconds ?? 15) * 1000) {
+      return { ...spec, value: null, message: '采样已过期' };
     }
 
     return {
+      ...spec,
       value: Number(point.value),
       message: new Date(sampleTime).toLocaleTimeString('zh-CN'),
     };
+  }
+
+  function readPoint(data, config, spec) {
+    const sensorId = spec.sensorId ?? config.sensorId;
+    if (!sensorId) {
+      return { ...spec, value: null, message: '未绑定传感器' };
+    }
+
+    const channel = spec.channel ?? 1;
+    const column = spec.column ?? (
+      channel === 1
+        ? sensorId
+        : `${sensorId}_CH${channel}`
+    );
+
+    const point = (data.points ?? []).find(p =>
+      p.sensor_id === sensorId &&
+      p.measurement === spec.measurement &&
+      p.column === column
+    );
+
+    return readRawPoint(point, spec, data.stale_seconds);
+  }
+
+  function readValues(config) {
+    const snapshot = window.twinTelemetry;
+    const data = snapshot?.data;
+    const specs = config.points?.length
+      ? config.points
+      : [{
+          measurement: config.measurement,
+          channel: config.channel,
+          column: config.column,
+          unit: config.unit,
+        }];
+
+    if (!data) {
+      return specs.map(spec => ({ ...spec, value: null, message: '等待数据' }));
+    }
+
+    // 即使接口停止更新，也不能一直展示旧数值。
+    if (Date.now() - snapshot.receivedAt > STALE_MS) {
+      return specs.map(spec => ({ ...spec, value: null, message: '连接数据已过期' }));
+    }
+
+    if (config.source === 'fan_speed') {
+      if (!data.fan_speed?.enabled) {
+        return specs.map(spec => ({ ...spec, value: null, message: '未启用' }));
+      }
+
+      return [readRawPoint({
+        ...data.fan_speed,
+        read_at: data.fan_speed.timestamp,
+      }, specs[0], data.stale_seconds)];
+    }
+
+    return specs.map(spec => readPoint(data, config, spec));
   }
 
   function updateReadings() {
@@ -130,19 +149,37 @@ export function createSensorOverlay({ host, camera }) {
       return;
     }
     for (const item of items) {
-      const reading = readValue(item.config);
+      const readings = readValues(item.config);
 
-      item.value.textContent = reading.value == null
-        ? `— ${item.config.unit}`
-        : `${reading.value.toFixed(2)} ${item.config.unit}`;
+      item.values.replaceChildren(...readings.map(reading => {
+        const line = document.createElement('strong');
+        line.className = 'twin-sensor-value';
+
+        // 温湿度合并时显示“温度/湿度”标签；单值卡片保持原样。
+        if (readings.length > 1 && reading.label) {
+          const label = document.createElement('small');
+          label.textContent = reading.label;
+          line.append(label);
+        }
+
+        line.append(
+          reading.value == null
+            ? `— ${reading.unit}`
+            : `${reading.value.toFixed(2)} ${reading.unit}`
+        );
+        if (reading.value == null && reading.message) {
+          line.title = reading.message;
+        }
+        return line;
+      }));
 
       const source = window.twinTelemetry?.data?.sensor_mode === 'simulation' ? '模拟数据' : '实测数据';
-      item.meta.textContent = `${source} · ${reading.message}${item.config.confirmed ? '' : ' · 位置待确认'}`;
-      item.element.classList.toggle(
-        'is-unavailable',
-        reading.value == null
-      );
-      item.card.classList.toggle('is-unavailable', reading.value == null);
+      const messages = [...new Set(readings.map(r => r.message).filter(Boolean))];
+      item.meta.textContent = `${source} · ${messages.join(' / ')}${item.config.confirmed ? '' : ' · 位置待确认'}`;
+
+      const unavailable = readings.every(r => r.value == null);
+      item.element.classList.toggle('is-unavailable', unavailable);
+      item.card.classList.toggle('is-unavailable', unavailable);
     }
   }
 
@@ -196,39 +233,82 @@ export function createSensorOverlay({ host, camera }) {
       title.className = 'twin-sensor-title';
       title.textContent = config.label;
 
-      const value = document.createElement('strong');
-      value.className = 'twin-sensor-value';
+      const values = document.createElement('div');
+      values.className = 'twin-sensor-values';
 
       const meta = document.createElement('small');
       meta.className = 'twin-sensor-meta';
 
-      const history = document.createElement('button');
-      history.type = 'button';
-      history.textContent = '查看历史';
-      history.addEventListener('click', event => {
-        event.stopPropagation();
-        window.dispatchEvent(new CustomEvent('sensor:history', { detail: config }));
-      });
-      card.append(title, value, meta, history);
+      const specs = config.points?.length
+        ? config.points
+        : [{
+            measurement: config.measurement,
+            channel: config.channel,
+            column: config.column,
+            unit: config.unit,
+          }];
+
+      const historyRow = document.createElement('div');
+      historyRow.className = 'twin-sensor-history';
+
+      for (const spec of specs) {
+        // CO2 等协议待补充的测量量暂时没有历史文件，不生成历史按钮。
+        if (spec.history === false) continue;
+
+        const history = document.createElement('button');
+        history.type = 'button';
+        history.textContent = specs.length > 1 && spec.label
+          ? `${spec.label}历史`
+          : '查看历史';
+        history.addEventListener('click', event => {
+          event.stopPropagation();
+          window.dispatchEvent(new CustomEvent('sensor:history', {
+            detail: {
+              ...config,
+              sensorId: spec.sensorId ?? config.sensorId,
+              measurement: spec.measurement,
+              column: spec.column,
+              unit: spec.unit,
+            },
+          }));
+        });
+        historyRow.append(history);
+      }
+
+      card.append(title, values, meta, historyRow);
       element.append(marker, card);
       layer.append(element);
 
       marker.addEventListener('click', event => {
         event.stopPropagation();
-        activePointId = config.id;
+
+        if (activePointId === config.id) {
+          // 再次点击同一个圆点：关闭卡片
+          activePointId = null;
+          markerClosed = true;
+        } else {
+          // 点击其他圆点：打开对应卡片
+          activePointId = config.id;
+          markerClosed = false;
+        }
+
         modeInput.value = 'selected';
       });
 
-      items.push({
+      const item = {
         config,
         object,
         localPosition,
         element,
         marker,
         card,
-        value,
+        values,
         meta,
-      });
+        dragX: 0,
+        dragY: 0,
+      };
+      items.push(item);
+      makeDraggable(item);
     }
 
     updateReadings();
@@ -240,10 +320,103 @@ export function createSensorOverlay({ host, camera }) {
 
     selectedObject = next;
     activePointId = null;
+    markerClosed = false;
+  }
+
+  function clearPoint() {
+    selectedObject = null;
+    activePointId = null;
+    markerClosed = true;
+  }
+
+  // 支持单张卡片可拖拽
+  function applyDrag(item) {
+    item.card.style.setProperty('--drag-x', `${item.dragX}px`);
+    item.card.style.setProperty('--drag-y', `${item.dragY}px`);
+  }
+
+  function clampDrag(item) {
+    const hostRect = host.getBoundingClientRect();
+    const cardRect = item.card.getBoundingClientRect();
+    const margin = 8;
+    let dx = 0;
+    let dy = 0;
+
+    if (cardRect.left < hostRect.left + margin) {
+      dx = hostRect.left + margin - cardRect.left;
+    } else if (cardRect.right > hostRect.right - margin) {
+      dx = hostRect.right - margin - cardRect.right;
+    }
+
+    if (cardRect.top < hostRect.top + margin) {
+      dy = hostRect.top + margin - cardRect.top;
+    } else if (cardRect.bottom > hostRect.bottom - margin) {
+      dy = hostRect.bottom - margin - cardRect.bottom;
+    }
+
+    if (dx || dy) {
+      item.dragX += dx;
+      item.dragY += dy;
+      applyDrag(item);
+    }
+  }
+
+  function makeDraggable(item) {
+    let drag = null;
+
+    item.card.addEventListener('pointerdown', event => {
+      // 按钮不触发拖拽，保证历史按钮可点
+      if (event.target.closest('button')) return;
+      // 只允许拖“悬浮卡片”，列表里的卡片不拖
+      if (item.card.parentElement !== item.element) return;
+
+      drag = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        ox: item.dragX,
+        oy: item.dragY,
+      };
+
+      item.card.setPointerCapture(event.pointerId);
+      item.card.classList.add('is-dragging');
+      event.preventDefault();
+      event.stopPropagation();
+    });
+
+    item.card.addEventListener('pointermove', event => {
+      if (!drag || event.pointerId !== drag.id) return;
+
+      item.dragX = drag.ox + event.clientX - drag.x;
+      item.dragY = drag.oy + event.clientY - drag.y;
+
+      applyDrag(item);
+      clampDrag(item);
+    });
+
+    const end = event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      drag = null;
+      item.card.classList.remove('is-dragging');
+    };
+
+    item.card.addEventListener('pointerup', end);
+    item.card.addEventListener('pointercancel', end);
   }
 
   modeInput.addEventListener('change', () => {
     activePointId = null;
+    markerClosed = false;
+  });
+
+  // “场景显示”里的总开关：默认关闭，打开后按当前显示方式展示测点。
+  sensorsInput?.addEventListener('change', () => {
+    if (!sensorsInput.checked) {
+      activePointId = null;
+      markerClosed = true;
+    } else {
+      markerClosed = false;
+    }
   });
 
   function update() {
@@ -251,15 +424,44 @@ export function createSensorOverlay({ host, camera }) {
     const height = host.clientHeight;
     const mode = modeInput.value;
     const type = typeInput.value;
+
+    // “场景显示”里的总开关关闭时，不显示任何测点标记和卡片。
+    if (!(sensorsInput?.checked ?? true)) {
+      overview.hidden = true;
+      for (const item of items) {
+        item.element.hidden = true;
+        item.card.hidden = true;
+        item.marker.setAttribute('aria-expanded', 'false');
+      }
+      return;
+    }
+
     // 多卡片采用可滚动列表，避免同一设备上的标签互相遮挡。
     const useList = mode === 'all' || (mode === 'selected' && !activePointId);
-    overview.hidden = !useList;
+    const markerDismissed = markerClosed && mode === 'selected';
+    let anyCardVisible = false;
 
     for (const item of items) {
       const cardHost = useList ? overview : item.element;
-      if (item.card.parentElement !== cardHost) cardHost.append(item.card);
+      // if (item.card.parentElement !== cardHost) cardHost.append(item.card);
+      // 切换卡片宿主时重置拖动偏移
+      // 点击圆点 → 卡片浮出 → 可以拖；
+      // 切到“全部开启”或点其他设备 → 卡片回到列表 → 偏移清零；
+      // 再点圆点 → 从原位置重新浮出。
+      if (item.card.parentElement !== cardHost) {
+        cardHost.append(item.card);
+
+        // 卡片进入左侧列表时，清掉之前的拖动偏移
+        if (cardHost === overview) {
+          item.dragX = 0;
+          item.dragY = 0;
+          applyDrag(item);
+        }
+      }
+
       const matchesType =
-        type === 'all' || item.config.measurement === type;
+        type === 'all' ||
+        (item.config.measurements ?? [item.config.measurement]).includes(type);
 
       if (mode === 'none' || !matchesType || !isVisible(item.object)) {
         item.element.hidden = true;
@@ -288,13 +490,17 @@ export function createSensorOverlay({ host, camera }) {
       item.element.style.top =
         `${(-projected.y * 0.5 + 0.5) * height}px`;
 
+      // 点击玻璃/墙面的子网格时，也要匹配绑定在父组或房间对象上的测点。
       const selected = activePointId
         ? activePointId === item.config.id
-        : belongsTo(item.object, selectedObject);
+        : belongsTo(item.object, selectedObject) ||
+          belongsTo(selectedObject, item.object);
 
       const showCard =
-        mode === 'all' || (mode === 'selected' && selected);
+        mode === 'all' ||
+        (mode === 'selected' && !markerClosed && selected);
 
+      if (showCard) anyCardVisible = true;
       item.card.hidden = !showCard;
       item.marker.setAttribute('aria-expanded', String(showCard));
 
@@ -304,6 +510,9 @@ export function createSensorOverlay({ host, camera }) {
         (-projected.y * 0.5 + 0.5) * height < 110
       );
     }
+
+    // 列表里没有任何可见卡片时隐藏列表，避免空白区域挡住画布点击。
+    overview.hidden = !useList || markerDismissed || !anyCardVisible;
   }
 
   window.addEventListener('twin:telemetry', updateReadings);
@@ -314,6 +523,7 @@ export function createSensorOverlay({ host, camera }) {
   return {
     attach,
     setSelected,
+    clearPoint,
     update,
     dispose() {
       clearInterval(timer);

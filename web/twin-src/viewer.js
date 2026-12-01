@@ -93,6 +93,9 @@ function init() {
         info.textContent = '点击模型或选择设备';
         details.textContent = '';
 
+        // 点击空白区域或清除选择时，关闭当前浮出的测点卡片。
+        sensorOverlay?.clearPoint();
+
     }
 
 

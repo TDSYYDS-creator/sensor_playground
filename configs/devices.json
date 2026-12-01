@@ -25,7 +25,19 @@
       "role": "server_outlet_velocity",
       "source_row": 4,
       "installed": true,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.1,
+          0.5,
+          0.0
+        ],
+        "confirmed": false,
+        "group": "server_outlet_left",
+        "groupLabel": "服务器出风左",
+        "seriesLabel": "风速"
+      }
     },
     {
       "id": "DEV_03",
@@ -36,7 +48,19 @@
       "role": "server_outlet_velocity",
       "source_row": 5,
       "installed": true,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.37,
+          0.5,
+          0.0
+        ],
+        "confirmed": false,
+        "group": "server_outlet_left_mid",
+        "groupLabel": "服务器出风左中",
+        "seriesLabel": "风速"
+      }
     },
     {
       "id": "DEV_04",
@@ -47,7 +71,19 @@
       "role": "server_outlet_velocity",
       "source_row": 6,
       "installed": false,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.63,
+          0.5,
+          0.0
+        ],
+        "confirmed": false,
+        "group": "server_outlet_right_mid",
+        "groupLabel": "服务器出风右中",
+        "seriesLabel": "风速"
+      }
     },
     {
       "id": "DEV_05",
@@ -58,7 +94,19 @@
       "role": "server_outlet_velocity",
       "source_row": 7,
       "installed": false,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.9,
+          0.5,
+          0.0
+        ],
+        "confirmed": false,
+        "group": "server_outlet_right",
+        "groupLabel": "服务器出风右",
+        "seriesLabel": "风速"
+      }
     },
     {
       "id": "DEV_06",
@@ -69,7 +117,19 @@
       "role": "server_inlet_velocity",
       "source_row": 8,
       "installed": false,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.25,
+          0.5,
+          1.0
+        ],
+        "confirmed": false,
+        "group": "server_inlet_left",
+        "groupLabel": "服务器进风左",
+        "seriesLabel": "风速"
+      }
     },
     {
       "id": "DEV_07",
@@ -80,7 +140,19 @@
       "role": "server_inlet_velocity",
       "source_row": 9,
       "installed": false,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.75,
+          0.5,
+          1.0
+        ],
+        "confirmed": false,
+        "group": "server_inlet_right",
+        "groupLabel": "服务器进风右",
+        "seriesLabel": "风速"
+      }
     },
     {
       "id": "DEV_08",
@@ -95,11 +167,14 @@
       "twin": {
         "objectName": "Air_Conditioner_01",
         "position": [
-          1.04,
-          0.15,
+          1.0,
+          0.2,
           0.5
         ],
-        "confirmed": false
+        "confirmed": false,
+        "group": "ac_outlet",
+        "groupLabel": "空调出风",
+        "seriesLabel": "风速"
       }
     },
     {
@@ -252,7 +327,19 @@
       "role": "room",
       "source_row": 22,
       "installed": false,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Building",
+        "position": [
+          0.5,
+          0.55,
+          0.5
+        ],
+        "confirmed": false,
+        "measurement": "temperature",
+        "group": "room_center",
+        "groupLabel": "房间中"
+      }
     },
     {
       "id": "DEV_21",
@@ -263,7 +350,17 @@
       "role": "room",
       "source_row": 23,
       "installed": false,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Building",
+        "position": [
+          0.5,
+          0.55,
+          0.9
+        ],
+        "confirmed": false,
+        "measurement": "temperature"
+      }
     },
     {
       "id": "DEV_22",
@@ -274,7 +371,17 @@
       "role": "room",
       "source_row": 24,
       "installed": false,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Building",
+        "position": [
+          0.5,
+          0.55,
+          0.1
+        ],
+        "confirmed": false,
+        "measurement": "temperature"
+      }
     },
     {
       "id": "DEV_23",
@@ -285,7 +392,17 @@
       "role": "room",
       "source_row": 25,
       "installed": false,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Building",
+        "position": [
+          0.1,
+          0.55,
+          0.5
+        ],
+        "confirmed": false,
+        "measurement": "temperature"
+      }
     },
     {
       "id": "DEV_24",
@@ -296,7 +413,17 @@
       "role": "room",
       "source_row": 26,
       "installed": false,
-      "enabled": true
+      "enabled": true,
+      "twin": {
+        "objectName": "Building",
+        "position": [
+          0.9,
+          0.55,
+          0.5
+        ],
+        "confirmed": false,
+        "measurement": "temperature"
+      }
     },
     {
       "id": "DEV_25",
@@ -346,7 +473,19 @@
       "installed": false,
       "enabled": true,
       "measurement": "co2",
-      "unit": "ppm"
+      "unit": "ppm",
+      "twin": {
+        "objectName": "Building",
+        "position": [
+          0.5,
+          0.55,
+          0.5
+        ],
+        "confirmed": false,
+        "group": "room_center",
+        "groupLabel": "房间中",
+        "seriesLabel": "CO2"
+      }
     },
     {
       "id": "DEV_29",
@@ -387,11 +526,14 @@
       "twin": {
         "objectName": "Air_Conditioner_01",
         "position": [
-          1.04,
-          0.75,
-          0.35
+          0.5,
+          1.0,
+          0.5
         ],
-        "confirmed": false
+        "confirmed": false,
+        "group": "ac_return",
+        "groupLabel": "空调回风",
+        "seriesLabel": "左温度"
       }
     },
     {
@@ -405,11 +547,14 @@
       "twin": {
         "objectName": "Air_Conditioner_01",
         "position": [
-          1.04,
-          0.75,
-          0.6499999999999999
+          0.5,
+          1.0,
+          0.5
         ],
-        "confirmed": false
+        "confirmed": false,
+        "group": "ac_return",
+        "groupLabel": "空调回风",
+        "seriesLabel": "右温度"
       }
     },
     {
@@ -423,11 +568,14 @@
       "twin": {
         "objectName": "Air_Conditioner_01",
         "position": [
-          1.04,
-          0.35,
-          0.35
+          1.0,
+          0.2,
+          0.5
         ],
-        "confirmed": false
+        "confirmed": false,
+        "group": "ac_outlet",
+        "groupLabel": "空调出风",
+        "seriesLabel": "左温度"
       }
     },
     {
@@ -441,11 +589,14 @@
       "twin": {
         "objectName": "Air_Conditioner_01",
         "position": [
-          1.04,
-          0.35,
-          0.6499999999999999
+          1.0,
+          0.2,
+          0.5
         ],
-        "confirmed": false
+        "confirmed": false,
+        "group": "ac_outlet",
+        "groupLabel": "空调出风",
+        "seriesLabel": "右温度"
       }
     },
     {
@@ -455,7 +606,19 @@
       "channel": 5,
       "installed": false,
       "role": "server_inlet_temperature",
-      "source_row": 31
+      "source_row": 31,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.25,
+          0.5,
+          1.0
+        ],
+        "confirmed": false,
+        "group": "server_inlet_left",
+        "groupLabel": "服务器进风左",
+        "seriesLabel": "温度"
+      }
     },
     {
       "id": "PT_06",
@@ -464,7 +627,19 @@
       "channel": 6,
       "installed": false,
       "role": "server_inlet_temperature",
-      "source_row": 32
+      "source_row": 32,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.75,
+          0.5,
+          1.0
+        ],
+        "confirmed": false,
+        "group": "server_inlet_right",
+        "groupLabel": "服务器进风右",
+        "seriesLabel": "温度"
+      }
     },
     {
       "id": "PT_07",
@@ -473,7 +648,19 @@
       "channel": 7,
       "installed": false,
       "role": "server_outlet_temperature",
-      "source_row": 33
+      "source_row": 33,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.1,
+          0.5,
+          0.0
+        ],
+        "confirmed": false,
+        "group": "server_outlet_left",
+        "groupLabel": "服务器出风左",
+        "seriesLabel": "温度"
+      }
     },
     {
       "id": "PT_08",
@@ -482,7 +669,19 @@
       "channel": 8,
       "installed": false,
       "role": "server_outlet_temperature",
-      "source_row": 34
+      "source_row": 34,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.37,
+          0.5,
+          0.0
+        ],
+        "confirmed": false,
+        "group": "server_outlet_left_mid",
+        "groupLabel": "服务器出风左中",
+        "seriesLabel": "温度"
+      }
     },
     {
       "id": "PT_09",
@@ -491,7 +690,19 @@
       "channel": 9,
       "installed": false,
       "role": "server_outlet_temperature",
-      "source_row": 35
+      "source_row": 35,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.63,
+          0.5,
+          0.0
+        ],
+        "confirmed": false,
+        "group": "server_outlet_right_mid",
+        "groupLabel": "服务器出风右中",
+        "seriesLabel": "温度"
+      }
     },
     {
       "id": "PT_10",
@@ -500,7 +711,19 @@
       "channel": 10,
       "installed": false,
       "role": "server_outlet_temperature",
-      "source_row": 36
+      "source_row": 36,
+      "twin": {
+        "objectName": "Server_01",
+        "position": [
+          0.9,
+          0.5,
+          0.0
+        ],
+        "confirmed": false,
+        "group": "server_outlet_right",
+        "groupLabel": "服务器出风右",
+        "seriesLabel": "温度"
+      }
     },
     {
       "id": "PT_11",
@@ -509,7 +732,16 @@
       "channel": 1,
       "installed": false,
       "role": "surface_temperature",
-      "source_row": 37
+      "source_row": 37,
+      "twin": {
+        "objectName": "Floor",
+        "position": [
+          0.3,
+          0.5,
+          0.5
+        ],
+        "confirmed": false
+      }
     },
     {
       "id": "PT_12",
@@ -518,7 +750,16 @@
       "channel": 2,
       "installed": false,
       "role": "surface_temperature",
-      "source_row": 38
+      "source_row": 38,
+      "twin": {
+        "objectName": "Floor",
+        "position": [
+          0.7,
+          0.5,
+          0.5
+        ],
+        "confirmed": false
+      }
     },
     {
       "id": "PT_13",
@@ -527,7 +768,16 @@
       "channel": 3,
       "installed": false,
       "role": "surface_temperature",
-      "source_row": 39
+      "source_row": 39,
+      "twin": {
+        "objectName": "Glass_Wall_Left",
+        "position": [
+          0.5,
+          0.5,
+          0.3
+        ],
+        "confirmed": false
+      }
     },
     {
       "id": "PT_14",
@@ -536,7 +786,16 @@
       "channel": 4,
       "installed": false,
       "role": "surface_temperature",
-      "source_row": 40
+      "source_row": 40,
+      "twin": {
+        "objectName": "Glass_Wall_Left",
+        "position": [
+          0.5,
+          0.5,
+          0.7
+        ],
+        "confirmed": false
+      }
     },
     {
       "id": "PT_15",
@@ -545,7 +804,16 @@
       "channel": 5,
       "installed": false,
       "role": "surface_temperature",
-      "source_row": 41
+      "source_row": 41,
+      "twin": {
+        "objectName": "Glass_Wall_Right",
+        "position": [
+          0.5,
+          0.5,
+          0.3
+        ],
+        "confirmed": false
+      }
     },
     {
       "id": "PT_16",
@@ -554,7 +822,16 @@
       "channel": 6,
       "installed": false,
       "role": "surface_temperature",
-      "source_row": 42
+      "source_row": 42,
+      "twin": {
+        "objectName": "Glass_Wall_Right",
+        "position": [
+          0.5,
+          0.5,
+          0.7
+        ],
+        "confirmed": false
+      }
     },
     {
       "id": "PT_17",
@@ -563,7 +840,16 @@
       "channel": 7,
       "installed": false,
       "role": "surface_temperature",
-      "source_row": 43
+      "source_row": 43,
+      "twin": {
+        "objectName": "Roof_glass",
+        "position": [
+          0.5,
+          0.5,
+          0.3
+        ],
+        "confirmed": false
+      }
     },
     {
       "id": "PT_18",
@@ -572,7 +858,16 @@
       "channel": 8,
       "installed": false,
       "role": "surface_temperature",
-      "source_row": 44
+      "source_row": 44,
+      "twin": {
+        "objectName": "Roof_glass",
+        "position": [
+          0.5,
+          0.5,
+          0.7
+        ],
+        "confirmed": false
+      }
     }
   ]
 }
