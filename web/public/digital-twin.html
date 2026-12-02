@@ -19,7 +19,7 @@ new GLTFLoader().load('./models/data_center_lab.glb?v=energy', g => {
   const bounds = new T.Box3().setFromObject(model);
   const radius = Math.max(...bounds.getSize(new T.Vector3()).toArray()) * .6;
   bounds.getCenter(controls.target);
-  camera.position.copy(controls.target).addScaledVector(new T.Vector3(1, .85, 2.25), radius / Math.min(1, camera.aspect));
+  camera.position.copy(controls.target).addScaledVector(new T.Vector3(.8, 1.8, 2.15), radius / Math.min(1, camera.aspect));
   controls.update();
   status.textContent = '模型已加载；点击设备查看名称。';
 }, undefined, e => {

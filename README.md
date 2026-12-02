@@ -90,7 +90,7 @@ sensor_platform/
 cd "C:\Users\YYDSTDS\Desktop\GPE\服务器传感系统搭建\sensor_playground"
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 powershell -ExecutionPolicy Bypass -File .\start.ps1
-tailscale funnel 
+tailscale funnel status  
 ```
 
 无现成环境时也可使用 Conda：

@@ -167,7 +167,7 @@ function init() {
         }
 
         const offsets = {
-            overview: [1.0, .85, 2.25],
+            overview: [.8, 1.8, 2.15],
             front: [0, .2, 2],
             rear: [0, .2, -2],
             top: [0, 2.2, .001]

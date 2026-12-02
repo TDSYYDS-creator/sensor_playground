@@ -39,10 +39,12 @@ def group_objects(name, parent, objects, device_id=None):
 
 
 def anchor_locations(objects):
-    floor_min, floor_max = bounds([objects["Floor"]])
-    roof_min, _ = bounds([objects["Roof_glass"]])
-    room_min = Vector((floor_min.x, floor_min.y, floor_max.z))
-    room_max = Vector((floor_max.x, floor_max.y, roof_min.z))
+    # The energy floor extends beyond the room. Use the glazing footprint
+    # for the indoor XY bounds and the floor surface for the base height.
+    room_min, room_max = bounds([objects["Roof_glass"]])
+    room_max.z = room_min.z
+    _, floor_max = bounds([objects["Floor"]])
+    room_min.z = floor_max.z
 
     front = objects["Server front • 12 hot-swap bays"]
     rear = objects["Server rear • expansion and power"]
@@ -96,6 +98,9 @@ def main():
     if Path(bpy.data.filepath).resolve() != SCENE:
         bpy.ops.wm.open_mainfile(filepath=str(SCENE))
     objects = bpy.data.objects
+    if objects.get("Floor") is None:
+        # Keep the existing telemetry parent name in the exported model.
+        objects["Energy bay floor"].name = "Floor"
     points = anchor_locations(objects)
     registry = json.loads((ROOT / "configs" / "devices.json").read_text(encoding="utf-8"))
     bindings = {}
