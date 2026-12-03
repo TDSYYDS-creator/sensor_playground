@@ -117,9 +117,20 @@ quality
 
 模拟模式由 `energy_simulator.py` 生成；硬件模式下没有接口的字段保持空值，并由前端显示为 `—`。实验室温湿度优先取 `DEV_19`，CO2/光照/光伏功率优先取对应注册表测点，缺失时才使用模拟值或在硬件模式下留空。
 
+## 运行数据接口
+
+运行数据页直接查询 SQLite，不再需要选择实验目录或 CSV 文件：
+
+- `/catalog` 返回按环境、服务器测点、空调、玻璃房壁、能源、服务器硬件分组的可选测点；
+- `/series?from=<ISO时间>&to=<ISO时间>&series=<key1,key2>&segment_id=<可选>` 返回指定时间范围的曲线；
+- 后端按时间跨度自动选择降采样桶（5 秒到 5 分钟），避免一次返回过多原始样本；
+- `samples`、`energy_samples`、`server_samples` 均包含 `ts_ms` 毫秒时间戳及范围查询索引；
+- 旧数据库首次启动时自动补充并回填 `ts_ms`，不需要手工迁移；
+- 图表使用项目内 `web/public/vendor/echarts.min.js`，不依赖 CDN。
+
 ## 兼容接口
 
-为了保持现有数据页和测试可用：
+旧接口继续保留，供已有脚本和外部调用使用：
 
 - `/status` 继续返回 `run`，值为当前 `segment_id`；
 - `/runs` 返回 `control_segments` 的 segment_id 列表；

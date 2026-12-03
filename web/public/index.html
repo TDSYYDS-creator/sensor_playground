@@ -357,7 +357,7 @@
                 <p id="cxTarget"></p>
                 <!-- <p class="muted">这里只控制真实空调；监测数据当前为模拟数据。按钮每次发送一项指令。学习风速信号可能同时改变学习时的温度、模式和开关。</p> -->
                 <!-- 这里有bug，设置gap间隔不太行 -->
-                <div class="row" style="display: flex; gap: 48px;">
+                <div class="row cx-power-row">
                   <button type="button" data-cx="power" data-value="on">开机</button>
                   <button type="button" data-cx="power" data-value="off">关机</button>
                 </div>
@@ -517,44 +517,55 @@
 
         <section id="data" class="page" hidden>
 
-          <div class="panel">
-            <span class="eyebrow">UTC · BACKWARD AS-OF · ZERO-ORDER HOLD</span>
-            <h2>传感器与控制动作历史</h2>
-            <div class="row-form">
-              <label>
-                实验
-                <select id="runSelect"></select>
-              </label>
-              <label>
-                数据文件
-                <select id="fileSelect">
-                  <option value="velocity.csv">风速测点</option>
-                  <option value="fan_speed_raw.csv">旧版单点风速记录</option>
-                  <option>actions.csv</option>
-                  <option>readings.csv</option>
-                  <option>aligned_dataset.csv</option>
-                  <option>control_events.csv</option>
-                  <option>temperature.csv</option>
-                  <option>humidity.csv</option>
-                  <option>power.csv</option>
-                  <option>door.csv</option>
-                </select>
-              </label>
-              <button id="loadHistory">查看历史</button>
-              <button id="downloadCsv" class="secondary">下载 CSV</button>
-              <button id="alignData" class="secondary">重建当前实验对齐数据</button>
-            </div>
-            <p class="muted">保留原始逐设备读取时间。失败或过期测量标为空；不会使用未来动作填充过去。历史旧实验不自动改写。</p>
-            <div id="historyChartBox" hidden>
-              <label>
-                历史曲线列
-                <select id="historyColumn"></select>
-              </label>
-              <canvas id="historyChart" height="240"></canvas>
+          <div class="panel data-explorer">
+            <div class="data-explorer-head">
+              <div>
+                <span class="eyebrow">SQLITE · TIME SERIES</span>
+                <h2>运行数据</h2>
+                <p class="muted">直接查询平台数据库，不再需要选择实验目录或 CSV 文件。</p>
+              </div>
+              <div class="data-explorer-head-actions">
+                <span id="dataUpdated" class="muted"></span>
+                <button id="dataRefresh" type="button" class="secondary">刷新</button>
+              </div>
             </div>
 
-            <div class="table-wrap">
-              <table id="historyTable"></table>
+            <div class="data-toolbar">
+              <div class="data-range-buttons" role="group" aria-label="时间范围">
+                <button type="button" data-data-range="15m">最近15分钟</button>
+                <button type="button" data-data-range="1h" class="active">最近1小时</button>
+                <button type="button" data-data-range="6h">最近6小时</button>
+                <button type="button" data-data-range="today">今天</button>
+              </div>
+              <div class="data-custom-range">
+                <label>开始 <input id="dataFrom" type="datetime-local" step="1"></label>
+                <label>结束 <input id="dataTo" type="datetime-local" step="1"></label>
+                <button id="dataApply" type="button">查询</button>
+              </div>
+              <label class="inline data-live-toggle">
+                <input id="dataLive" type="checkbox">
+                实时刷新
+              </label>
+              <button id="dataExport" type="button" class="secondary">导出 CSV</button>
+            </div>
+
+            <details class="data-advanced">
+              <summary>高级筛选</summary>
+              <label>控制段 <select id="dataSegment"><option value="">全部控制段</option></select></label>
+            </details>
+
+            <div class="data-layout">
+              <aside class="data-series-panel">
+                <input id="dataSearch" type="search" placeholder="搜索测点，例如 房间中、光伏、温度" aria-label="搜索测点">
+                <div id="dataGroups" class="data-series-groups"></div>
+              </aside>
+              <div class="data-main">
+                <div id="dataCharts" class="data-charts"></div>
+                <p id="dataStatus" class="muted" role="status">正在加载测点目录…</p>
+                <div class="table-wrap">
+                  <table id="dataTable"></table>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -626,7 +637,8 @@
     </dialog>
     <script src="./bootstrap.js?v=20261119-users1"></script>
     <script src="./urls.js?v=20261119-users1"></script>
-    <script src="./app.js?v=20261203-energy"></script>
+    <script src="./vendor/echarts.min.js"></script>
+    <script src="./app.js?v=20261203-data"></script>
     <script src="./digital-twin.bundle.js?v=20261203-points" defer></script>
   </body>
 </html>

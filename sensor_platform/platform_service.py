@@ -3,7 +3,7 @@ import argparse
 import asyncio
 from collections import deque
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
 import json
@@ -140,6 +140,124 @@ class Runtime:
         if any(v is not None for v in (lab_temperature,lab_humidity,co2,light,pv_power,ac_power)):
             energy["quality"]="partial"
         return energy
+
+    def catalog(self):
+        measurement_label={"temperature":"温度","humidity":"湿度","velocity":"风速",
+                           "power":"功率","door":"门状态","co2":"CO₂","illuminance":"光照"}
+        groups={
+            "environment":{"label":"环境","series":[]},
+            "energy":{"label":"能源","series":[]},
+            "server_hardware":{"label":"服务器硬件","series":[]},
+            "server":{"label":"服务器测点","series":[]},
+            "ac":{"label":"空调测点","series":[]},
+            "glass":{"label":"玻璃房壁","series":[]},
+            "other":{"label":"其他","series":[]},
+        }
+
+        def category(row):
+            role=row.get("role") or ""
+            twin=row.get("twin") or {}
+            object_name=twin.get("objectName") or ""
+            if role.startswith("server_") or row.get("sensor_id") in ("DEV_02","DEV_03","DEV_04","DEV_05","DEV_06","DEV_07"):
+                return "server"
+            if role in ("return_temperature","supply_temperature") or row.get("sensor_id")=="DEV_08":
+                return "ac"
+            if object_name in ("Glass_Wall_Left","Glass_Wall_Right","Roof_glass"):
+                return "glass"
+            if role in ("room","outdoor"):
+                return "environment"
+            return "other"
+
+        rows=(self.registry.describe() if self.registry else [
+            {"id":p.sensor_id,"sensor_id":p.sensor_id,"sensor_name":p.sensor_name,
+             "measurement":p.measurement,"column":p.column,"unit":p.unit,
+             "role":p.role,"twin":None} for p in self.points
+        ])
+        if self.registry:
+            rows=[row for row in rows if row.get("binding_status")!="protocol_pending"]
+        for row in rows:
+            group_name=category(row)
+            key=f"sensor:{row['sensor_id']}:{row['measurement']}:{row['column']}"
+            sensor_label="实验室" if row.get("sensor_id")=="DEV_19" else (row.get('sensor_name') or row['sensor_id'])
+            label=f"{sensor_label} · {measurement_label.get(row['measurement'],row['measurement'])}"
+            groups[group_name]["series"].append({
+                "key":key,"label":label,"unit":row.get("unit") or "",
+                "group":group_name,
+            })
+
+        for key,label,unit,group_name in (
+            ("energy:lab.co2_ppm","CO₂ 浓度","ppm","environment"),
+            ("energy:lab.illuminance_lux","光照强度","lx","environment"),
+            ("energy:pv.power_w","光伏发电功率","W","energy"),
+            ("energy:pv.energy_today_kwh","光伏今日发电量","kWh","energy"),
+            ("energy:bike.power_w","动感单车功率","W","energy"),
+            ("energy:bike.energy_today_kwh","动感单车今日发电量","kWh","energy"),
+            ("energy:battery.soc_pct","蓄电池 SOC","%","energy"),
+            ("energy:battery.power_w","蓄电池充放功率","W","energy"),
+            ("energy:loads.ac_power_w","空调功率","W","energy"),
+            ("energy:loads.other_it_power_w","其他 IT 设备功率","W","energy"),
+            ("server:sample.cpu.usage_percent","整机 CPU 利用率","%","server_hardware"),
+            ("server:sample.memory.usage_percent","内存利用率","%","server_hardware"),
+            ("server:sample.system_power_w","整机输入功率","W","server_hardware"),
+            ("server:avg:sample.cpu.packages.*.temperature_c","CPU 平均温度","°C","server_hardware"),
+            ("server:avg:sample.gpus.*.gpu_utilization_percent","GPU 平均利用率","%","server_hardware"),
+            ("server:max:sample.gpus.*.gpu_temperature_c","GPU 最高温度","°C","server_hardware"),
+            ("server:sum:sample.gpus.*.gpu_power_w","GPU 总功率","W","server_hardware"),
+            ("server:avg:sample.fans.*.rotor_a_rpm","风扇平均转速","rpm","server_hardware"),
+            ("server:first:sample.network.0.rx_mbps","网络接收速率","Mbps","server_hardware"),
+            ("server:first:sample.network.0.tx_mbps","网络发送速率","Mbps","server_hardware"),
+        ):
+            groups[group_name]["series"].append({
+                "key":key,"label":label,"unit":unit,"group":group_name,
+            })
+
+        return {"groups":[g for g in groups.values() if g["series"]]}
+
+    @staticmethod
+    def _parse_time(value):
+        if value.endswith("Z"):
+            value=value[:-1]+"+00:00"
+        parsed=datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            parsed=parsed.replace(tzinfo=timezone.utc)
+        return parsed
+
+    def series(self, query):
+        now=utcnow()
+        from_text=(query.get("from") or [None])[0]
+        to_text=(query.get("to") or [None])[0]
+        start=self._parse_time(from_text) if from_text else now-timedelta(hours=1)
+        end=self._parse_time(to_text) if to_text else now
+        span=(end-start).total_seconds()
+        bucket_text=(query.get("bucket") or [None])[0]
+        if bucket_text:
+            bucket_ms=max(1000,int(float(bucket_text)*1000))
+        elif span<=15*60:
+            bucket_ms=5000
+        elif span<=3600:
+            bucket_ms=10000
+        elif span<=6*3600:
+            bucket_ms=30000
+        elif span<=24*3600:
+            bucket_ms=60000
+        else:
+            bucket_ms=300000
+        keys=[]
+        for value in query.get("series",[]):
+            keys.extend(k for k in value.split(",") if k)
+        segment=(query.get("segment_id") or [None])[0] or (query.get("run") or [None])[0] or None
+        catalog={item["key"]:item for group in self.catalog()["groups"] for item in group["series"]}
+        raw=self.storage.series(keys, int(start.timestamp()*1000), int(end.timestamp()*1000), bucket_ms, segment)
+        result=[]
+        for item in raw:
+            meta=catalog.get(item["key"],{})
+            result.append({
+                **item,
+                "label":meta.get("label",item["key"]),
+                "unit":meta.get("unit",""),
+                "group":meta.get("group","other"),
+            })
+        return {"from":start.isoformat(),"to":end.isoformat(),"bucket_ms":bucket_ms,"series":result}
 
     def observation(self):
         with self.state_lock:
@@ -357,6 +475,8 @@ def handler_for(runtime,token):
             try:
                 url=urlparse(self.path); q=parse_qs(url.query)
                 if url.path=="/status": result=runtime.status()
+                elif url.path=="/catalog": result=runtime.catalog()
+                elif url.path=="/series": result=runtime.series(q)
                 elif url.path=="/server-history":
                     result={"rows":runtime.server_history()}
                 elif url.path=="/policies": result={"policies":runtime.policies.catalog(),"template":TEMPLATE}

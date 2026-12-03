@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -66,6 +66,32 @@ class PlatformStorageTests(unittest.TestCase):
         self.assertEqual(self.storage.events()[0]["event"], "test_event")
         exported = self.storage.export_csv("readings.csv")
         self.assertTrue(exported.startswith(b"Timestamp,ReadTimestamp,SensorID"))
+
+    def test_series_queries_sensor_and_nested_server_values(self):
+        now = datetime.now(timezone.utc)
+        self.storage.ensure_segment("manual", "Manual", "builtin-1", {}, config_hash="cfg", device_hash="dev")
+        self.storage.append_cycle(now, [self.reading(23.7)], {"quality": "simulated", "timestamp": 1, "sample": {}})
+        self.storage.append_server_sample(now, {
+            "quality": "simulated",
+            "sample": {
+                "gpus": [
+                    {"gpu_utilization_percent": 30.0},
+                    {"gpu_utilization_percent": 70.0},
+                ],
+                "fans": [{"rotor_a_rpm": 1000}, {"rotor_a_rpm": 1400}],
+            },
+        })
+        series = {
+            item["key"]: item["points"]
+            for item in self.storage.series([
+                "sensor:DEV_20:temperature:DEV_20",
+                "server:avg:sample.gpus.*.gpu_utilization_percent",
+                "server:max:sample.fans.*.rotor_a_rpm",
+            ], int((now - timedelta(seconds=1)).timestamp() * 1000), int((now + timedelta(seconds=1)).timestamp() * 1000), 1000)
+        }
+        self.assertEqual(series["sensor:DEV_20:temperature:DEV_20"][0]["v"], 23.7)
+        self.assertEqual(series["server:avg:sample.gpus.*.gpu_utilization_percent"][0]["v"], 50.0)
+        self.assertEqual(series["server:max:sample.fans.*.rotor_a_rpm"][0]["v"], 1400.0)
 
 
 if __name__ == "__main__":

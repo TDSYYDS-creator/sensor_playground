@@ -3,6 +3,7 @@ Run from project root. Uses alternate loopback ports, an isolated SQLite databas
 """
 from copy import deepcopy
 import csv
+from datetime import datetime, timedelta, timezone
 import http.cookiejar
 import json
 import os
@@ -13,6 +14,7 @@ import sys
 import time
 import tempfile
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request,build_opener,HTTPCookieProcessor,urlopen
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -74,6 +76,12 @@ def main():
                 (runtime/'site_status_fixture.json').write_text(json.dumps(status,ensure_ascii=False),encoding='utf-8')
             else:
                 check('All 38 devices / 48 points polled over Modbus TCP',len(status['points'])==48 and len({p['sensor_id'] for p in status['points']})==38 and all(p['quality']=='ok' for p in status['points']))
+            catalog=call('/catalog')
+            keys=[item['key'] for group in catalog.get('groups',[]) for item in group.get('series',[])]
+            check('Catalog exposes database time-series',len(keys)>0)
+            now=datetime.now(timezone.utc)
+            series=call('/series?'+urlencode({'from':(now-timedelta(minutes=10)).isoformat(),'to':now.isoformat(),'series':','.join(keys[:6])}))
+            check('Series endpoint returns database points',bool(series.get('series')) and any(item.get('points') for item in series['series']))
             action={'T_set':28,'fan_level':'Low','ac_on':True,'ac_mode':'cool'}
             response=call('/manual',{'action':action});check('Node manual command acknowledged and simulated AC verified',response['execution_status']=='simulated_verified')
             from pymodbus.client import ModbusTcpClient

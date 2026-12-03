@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS control_segments (
 CREATE TABLE IF NOT EXISTS samples (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp TEXT NOT NULL,
+    ts_ms INTEGER,
     read_at TEXT,
     sensor_id TEXT NOT NULL,
     sensor_name TEXT,
@@ -72,6 +73,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS server_samples (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp TEXT NOT NULL,
+    ts_ms INTEGER,
     segment_id TEXT,
     payload_json TEXT NOT NULL
 );
@@ -79,6 +81,7 @@ CREATE TABLE IF NOT EXISTS server_samples (
 CREATE TABLE IF NOT EXISTS energy_samples (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp TEXT NOT NULL,
+    ts_ms INTEGER,
     segment_id TEXT,
     payload_json TEXT NOT NULL
 );
@@ -118,8 +121,24 @@ class PlatformStorage:
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.commit()
         self._segment_id = None
+
+    def _migrate(self):
+        """Add millisecond timestamps and indexes to pre-existing databases."""
+        for table in ("samples", "server_samples", "energy_samples"):
+            columns = {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+            if "ts_ms" not in columns:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN ts_ms INTEGER")
+            self.conn.execute(
+                f"UPDATE {table} SET ts_ms=CAST(ROUND((julianday(timestamp)-2440587.5)*86400000) AS INTEGER) "
+                "WHERE ts_ms IS NULL OR ts_ms > 4102444800000"
+            )
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts_ms)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_samples_point_ts ON samples(sensor_id, measurement, column_name, ts_ms)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_server_samples_ts ON server_samples(ts_ms)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_energy_samples_ts ON energy_samples(ts_ms)")
 
     # ------------------------------------------------------------------ snapshots
     def save_snapshot(self, kind, data):
@@ -210,6 +229,7 @@ class PlatformStorage:
     # ------------------------------------------------------------------ writes
     def append_cycle(self, timestamp, readings, server_sample=None, energy_sample=None):
         ts = timestamp.isoformat() if hasattr(timestamp, "isoformat") else str(timestamp)
+        ts_ms = int(timestamp.timestamp() * 1000) if hasattr(timestamp, "timestamp") else None
         with self.lock:
             try:
                 self.conn.execute("BEGIN")
@@ -219,22 +239,22 @@ class PlatformStorage:
                     read_at = reading.read_at.isoformat() if getattr(reading, "read_at", None) else None
                     self.conn.execute(
                         """INSERT INTO samples
-                           (timestamp, read_at, sensor_id, sensor_name, location, slave_id, channel,
+                           (timestamp, ts_ms, read_at, sensor_id, sensor_name, location, slave_id, channel,
                             measurement, column_name, value, unit, quality, simulation_mode, segment_id)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (ts, read_at, point.sensor_id, point.sensor_name, point.location,
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (ts, ts_ms, read_at, point.sensor_id, point.sensor_name, point.location,
                          point.slave_id, point.channel, point.measurement, point.column,
                          value, point.unit, reading.quality, self.simulation_mode, self._segment_id),
                     )
                 if server_sample is not None:
                     self.conn.execute(
-                        "INSERT INTO server_samples (timestamp, segment_id, payload_json) VALUES (?, ?, ?)",
-                        (ts, self._segment_id, json.dumps(server_sample, ensure_ascii=False, allow_nan=False)),
+                        "INSERT INTO server_samples (timestamp, ts_ms, segment_id, payload_json) VALUES (?, ?, ?, ?)",
+                        (ts, ts_ms, self._segment_id, json.dumps(server_sample, ensure_ascii=False, allow_nan=False)),
                     )
                 if energy_sample is not None:
                     self.conn.execute(
-                        "INSERT INTO energy_samples (timestamp, segment_id, payload_json) VALUES (?, ?, ?)",
-                        (ts, self._segment_id, json.dumps(energy_sample, ensure_ascii=False, allow_nan=False)),
+                        "INSERT INTO energy_samples (timestamp, ts_ms, segment_id, payload_json) VALUES (?, ?, ?, ?)",
+                        (ts, ts_ms, self._segment_id, json.dumps(energy_sample, ensure_ascii=False, allow_nan=False)),
                     )
                 self.conn.commit()
             except Exception:
@@ -271,10 +291,11 @@ class PlatformStorage:
 
     def append_server_sample(self, timestamp, telemetry):
         ts = timestamp.isoformat() if hasattr(timestamp, "isoformat") else str(timestamp)
+        ts_ms = int(timestamp.timestamp() * 1000) if hasattr(timestamp, "timestamp") else None
         with self.lock:
             self.conn.execute(
-                "INSERT INTO server_samples (timestamp, segment_id, payload_json) VALUES (?, ?, ?)",
-                (ts, self._segment_id, json.dumps(telemetry, ensure_ascii=False, allow_nan=False)),
+                "INSERT INTO server_samples (timestamp, ts_ms, segment_id, payload_json) VALUES (?, ?, ?, ?)",
+                (ts, ts_ms, self._segment_id, json.dumps(telemetry, ensure_ascii=False, allow_nan=False)),
             )
             self.conn.commit()
 
@@ -424,6 +445,138 @@ class PlatformStorage:
             ).fetchall()
         result = [json.loads(r["payload_json"]) for r in rows]
         result.reverse()
+        return result
+
+    # ------------------------------------------------------------------ chart series
+    def sensor_series(self, sensor_id, measurement, column, from_ms, to_ms, bucket_ms=None, segment_id=None):
+        clauses = ["sensor_id=?", "measurement=?", "column_name=?", "ts_ms>=?", "ts_ms<=?"]
+        params = [sensor_id, measurement, column, from_ms, to_ms]
+        if segment_id:
+            clauses.append("segment_id=?")
+            params.append(segment_id)
+        where = " AND ".join(clauses)
+        with self.lock:
+            if bucket_ms and bucket_ms > 0:
+                bucket = int(bucket_ms)
+                rows = self.conn.execute(
+                    f"""SELECT (ts_ms / ?) * ? AS t, AVG(value) AS v,
+                               SUM(CASE WHEN quality='ok' THEN 1 ELSE 0 END) AS ok_count,
+                               COUNT(*) AS n
+                        FROM samples WHERE {where}
+                        GROUP BY t ORDER BY t""",
+                    [bucket, bucket, *params],
+                ).fetchall()
+                return [
+                    {"t": row["t"], "v": row["v"],
+                     "q": "ok" if row["ok_count"] == row["n"] else "partial"}
+                    for row in rows
+                ]
+            rows = self.conn.execute(
+                f"SELECT ts_ms, value, quality FROM samples WHERE {where} ORDER BY ts_ms DESC LIMIT 5000",
+                params,
+            ).fetchall()
+        rows.reverse()
+        return [{"t": row["ts_ms"], "v": row["value"], "q": row["quality"] or "ok"} for row in rows]
+
+    @staticmethod
+    def _json_path(payload, path):
+        values = [payload]
+        for part in path.split("."):
+            selected = []
+            for value in values:
+                if part == "*":
+                    if isinstance(value, list):
+                        selected.extend(value)
+                elif isinstance(value, list):
+                    try:
+                        selected.append(value[int(part)])
+                    except (ValueError, IndexError):
+                        pass
+                elif isinstance(value, dict) and part in value:
+                    selected.append(value[part])
+            if not selected:
+                return None
+            values = selected
+        return values[0] if len(values) == 1 else values
+
+    def _json_series(self, table, path, from_ms, to_ms, bucket_ms=None, segment_id=None):
+        clauses = ["ts_ms>=?", "ts_ms<=?"]
+        params = [from_ms, to_ms]
+        if segment_id:
+            clauses.append("segment_id=?")
+            params.append(segment_id)
+        where = " AND ".join(clauses)
+        with self.lock:
+            rows = self.conn.execute(
+                f"SELECT ts_ms, payload_json FROM {table} WHERE {where} ORDER BY ts_ms",
+                params,
+            ).fetchall()
+        mode = "first"
+        prefix, separator, rest = path.partition(":")
+        if separator and prefix in ("avg", "sum", "max", "min", "first"):
+            mode, path = prefix, rest
+        points = []
+        for row in rows:
+            try:
+                payload = json.loads(row["payload_json"])
+            except (TypeError, ValueError):
+                continue
+            raw = self._json_path(payload, path)
+            if raw is None:
+                continue
+            candidates = raw if isinstance(raw, list) else [raw]
+            numbers = [
+                float(item) for item in candidates
+                if not isinstance(item, bool) and isinstance(item, (int, float))
+            ]
+            if not numbers:
+                continue
+            if mode == "avg":
+                value = sum(numbers) / len(numbers)
+            elif mode == "sum":
+                value = sum(numbers)
+            elif mode == "max":
+                value = max(numbers)
+            elif mode == "min":
+                value = min(numbers)
+            else:
+                value = numbers[0]
+            quality = payload.get("quality") if isinstance(payload, dict) else None
+            points.append({"t": row["ts_ms"], "v": value, "q": quality or "ok"})
+        if not bucket_ms or bucket_ms <= 0 or not points:
+            return points[-5000:]
+        bucket = int(bucket_ms)
+        grouped = {}
+        for point in points:
+            key = (point["t"] // bucket) * bucket
+            item = grouped.setdefault(key, {"sum": 0.0, "n": 0, "q": point["q"]})
+            item["sum"] += point["v"]
+            item["n"] += 1
+        return [
+            {"t": key, "v": item["sum"] / item["n"], "q": item["q"]}
+            for key, item in sorted(grouped.items())
+        ]
+
+    def series(self, keys, from_ms, to_ms, bucket_ms=None, segment_id=None):
+        result = []
+        for key in keys:
+            parts = key.split(":", 3)
+            if parts[0] == "sensor" and len(parts) == 4:
+                _, sensor_id, measurement, column = parts
+                points = self.sensor_series(
+                    sensor_id, measurement, column, from_ms, to_ms, bucket_ms, segment_id
+                )
+            elif parts[0] == "energy" and len(parts) >= 2:
+                points = self._json_series(
+                    "energy_samples", ":".join(parts[1:]), from_ms, to_ms, bucket_ms, segment_id
+                )
+            elif parts[0] == "server" and len(parts) >= 2:
+                points = self._json_series(
+                    "server_samples", ":".join(parts[1:]), from_ms, to_ms, bucket_ms, segment_id
+                )
+            else:
+                points = []
+            result.append({"key": key, "points": points})
         return result
 
     # ------------------------------------------------------------------ exports
