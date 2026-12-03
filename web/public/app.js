@@ -713,9 +713,15 @@ function refreshVersions() {
   $('confirmDeploy').checked = false;
 }
 
-async function refreshRuns() {
+async function refreshSegments() {
   const r = await api('/runs');
-  options('runSelect', r.runs, state?.run);
+  const select = $('dataSegment');
+  if (!select) return;
+  const current = select.value;
+  select.innerHTML = '<option value="">全部控制段</option>' + r.runs
+    .map(run => `<option value="${esc(run)}">${esc(run)}</option>`)
+    .join('');
+  select.value = current;
 }
 
 async function start() {
@@ -728,7 +734,7 @@ async function start() {
   $('shell').hidden = false;
   await poll();
   await refreshPolicies();
-  await refreshRuns();
+  await refreshSegments();
   $('policyCode').value = catalog.template;
 }
 
@@ -861,7 +867,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = guarded(async (
   document.querySelectorAll('nav button').forEach(n => n.classList.toggle('active', n === b));
   $('pageTitle').textContent = titles[b.dataset.page];
   if (b.dataset.page === 'policy') await refreshPolicies();
-  if (b.dataset.page === 'data') await refreshRuns();
+  if (b.dataset.page === 'data') await openDataPage();
   if (b.dataset.page === 'monitor' && state) renderLiveChart(state);
 }));
 
@@ -971,25 +977,282 @@ $('deactivatePolicy').onclick = guarded(async () => {
   await poll();
 });
 
-async function showPointHistory(point) {
-  if (!state) return;
-  const files = {temperature:'temperature.csv', humidity:'humidity.csv', velocity:'velocity.csv', power:'power.csv', door:'door.csv'};
-  if (!files[point.measurement]) throw Error('该测点协议待补充，尚无历史数据');
-  const run = state.run;
-  const column = point.column;
+const dataPalette = ['#6ae5c1', '#5aa9ff', '#f5c85f', '#ff9d6e', '#b18cff', '#9ae66e', '#ef4444', '#18c4d8'];
+let dataCatalog = null;
+let dataSelection = new Set();
+let dataChartInstances = [];
+let dataLastResponse = null;
+let dataRequestId = 0;
+let dataLiveTimer = null;
+let dataActiveRange = '1h';
+
+function dataKey(point) {
+  return `sensor:${point.sensor_id || point.sensorId}:${point.measurement}:${point.column}`;
+}
+
+function localInputValue(date) {
+  const pad = value => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function setDataRange(range, fromDate, toDate) {
+  const now = toDate || new Date();
+  let from = fromDate;
+  if (!from) {
+    if (range === '15m') from = new Date(now.getTime() - 15 * 60_000);
+    else if (range === '6h') from = new Date(now.getTime() - 6 * 3600_000);
+    else if (range === 'today') {
+      from = new Date(now);
+      from.setHours(0, 0, 0, 0);
+    } else {
+      range = '1h';
+      from = new Date(now.getTime() - 3600_000);
+    }
+  }
+  dataActiveRange = range;
+  $('dataFrom').value = localInputValue(from);
+  $('dataTo').value = localInputValue(now);
+  document.querySelectorAll('[data-data-range]').forEach(button => {
+    button.classList.toggle('active', button.dataset.dataRange === range);
+  });
+}
+
+function dataQueryRange() {
+  const from = new Date($('dataFrom').value);
+  const to = new Date($('dataTo').value);
+  if (Number.isFinite(from.getTime()) && Number.isFinite(to.getTime()) && from < to) return {from, to};
+  const fallbackTo = new Date();
+  return {from: new Date(fallbackTo.getTime() - 3600_000), to: fallbackTo};
+}
+
+async function loadDataCatalog() {
+  dataCatalog = await api('/catalog');
+  if (!dataSelection.size) {
+    const defaults = new Set([
+      'sensor:DEV_19:temperature:DEV_19',
+      'sensor:DEV_19:humidity:DEV_19',
+      'energy:lab.co2_ppm',
+      'energy:lab.illuminance_lux',
+      'energy:pv.power_w',
+      'energy:battery.soc_pct',
+      'energy:battery.power_w',
+      'energy:bike.power_w',
+      'energy:loads.ac_power_w',
+      'energy:loads.other_it_power_w',
+    ]);
+    let matched = 0;
+    for (const group of dataCatalog.groups) {
+      for (const item of group.series) {
+        if (defaults.has(item.key)) {
+          dataSelection.add(item.key);
+          matched += 1;
+        }
+      }
+    }
+    if (!matched) {
+      for (const group of dataCatalog.groups.slice(0, 2)) {
+        group.series.slice(0, 4).forEach(item => dataSelection.add(item.key));
+      }
+    }
+  }
+  renderDataGroups();
+}
+
+function renderDataGroups() {
+  const search = $('dataSearch').value.trim().toLowerCase();
+  const host = $('dataGroups');
+  if (!dataCatalog) {
+    host.innerHTML = '<p class="muted">正在加载测点目录…</p>';
+    return;
+  }
+  host.innerHTML = dataCatalog.groups.map(group => {
+    const items = group.series.filter(item =>
+      !search || `${item.label} ${item.key} ${item.unit}`.toLowerCase().includes(search)
+    );
+    if (!items.length) return '';
+    return `<section><h3>${esc(group.label)}</h3>${items.map(item => `
+      <label class="data-series-item">
+        <input type="checkbox" data-series-key="${esc(item.key)}" ${dataSelection.has(item.key) ? 'checked' : ''}>
+        <span>${esc(item.label)}</span>
+        <span class="unit">${esc(item.unit)}</span>
+      </label>`).join('')}</section>`;
+  }).join('');
+}
+
+function destroyDataCharts() {
+  for (const chart of dataChartInstances) chart.dispose();
+  dataChartInstances = [];
+}
+
+function formatDataValue(value, unit) {
+  if (value == null || value === '' || !Number.isFinite(Number(value))) return '—';
+  const numeric = Number(value);
+  return `${numeric.toLocaleString('zh-CN', {maximumFractionDigits: 2})}${unit ? ` ${unit}` : ''}`;
+}
+
+function renderDataCharts(result) {
+  destroyDataCharts();
+  const host = $('dataCharts');
+  host.innerHTML = '';
+  const groups = new Map();
+  for (const item of result.series) {
+    const unit = item.unit || '数值';
+    if (!groups.has(unit)) groups.set(unit, []);
+    groups.get(unit).push(item);
+  }
+  if (!groups.size) {
+    host.innerHTML = '<p class="data-chart-empty">请选择左侧测点后查看曲线。</p>';
+    return;
+  }
+  for (const [unit, series] of groups) {
+    const card = document.createElement('section');
+    card.className = 'data-chart-card';
+    const title = document.createElement('h3');
+    title.textContent = unit;
+    const element = document.createElement('div');
+    element.className = 'data-chart';
+    card.append(title, element);
+    host.append(card);
+    const chart = window.echarts.init(element);
+    dataChartInstances.push(chart);
+    const quality = new Map(series.map(item => {
+      const map = new Map();
+      item.points.forEach(point => map.set(point.t, point.q));
+      return [item.label, map];
+    }));
+    chart.setOption({
+      animation: false,
+      color: dataPalette,
+      grid: {left: 58, right: 18, top: 38, bottom: 30},
+      legend: {top: 0, type: 'scroll', textStyle: {color: '#c6e4ea', fontSize: 11}},
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: '#0b1a24',
+        borderColor: '#2a3b48',
+        textStyle: {color: '#edf4fa'},
+        formatter: params => {
+          if (!params.length) return '';
+          const time = new Date(params[0].value[0]).toLocaleString('zh-CN', {timeZone: 'Asia/Shanghai', hour12: false});
+          return `${time}<br>${params.map(param => {
+            const q = quality.get(param.seriesName)?.get(param.value[0]);
+            return `${param.marker}${param.seriesName}: ${formatDataValue(param.value[1], unit)}${q ? ` · ${q}` : ''}`;
+          }).join('<br>')}`;
+        },
+      },
+      xAxis: {
+        type: 'time',
+        axisLine: {lineStyle: {color: '#2a3b48'}},
+        axisLabel: {color: '#91a5b6'},
+        splitLine: {show: false},
+      },
+      yAxis: {
+        type: 'value',
+        name: unit,
+        scale: true,
+        axisLabel: {color: '#91a5b6'},
+        nameTextStyle: {color: '#91a5b6'},
+        splitLine: {lineStyle: {color: '#1e303d'}},
+      },
+      dataZoom: [{type: 'inside', filterMode: 'none'}],
+      series: series.map((item, index) => {
+        const color = dataPalette[index % dataPalette.length];
+        const rgb = color.replace('#', '').match(/../g).map(part => parseInt(part, 16)).join(',');
+        return {
+          name: item.label,
+          type: 'line',
+          smooth: true,
+          showSymbol: false,
+          connectNulls: false,
+          sampling: 'lttb',
+          data: item.points.map(point => [point.t, point.v]),
+          lineStyle: {width: 2, color},
+          itemStyle: {color},
+          areaStyle: {
+            color: new window.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+              {offset: 0, color: `rgba(${rgb},0.34)`},
+              {offset: 1, color: `rgba(${rgb},0)`},
+            ]),
+          },
+          emphasis: {focus: 'series'},
+        };
+      }),
+    });
+  }
+}
+
+function renderDataTable(result) {
+  const rows = [];
+  for (const item of result.series) {
+    for (const point of item.points) {
+      rows.push({time: point.t, label: item.label, value: point.v, unit: item.unit, quality: point.q});
+    }
+  }
+  rows.sort((a, b) => b.time - a.time);
+  const recent = rows.slice(0, 200);
+  $('dataTable').innerHTML = '<thead><tr><th>时间</th><th>测点</th><th>数值</th><th>单位</th><th>质量</th></tr></thead><tbody>' +
+    recent.map(row => `<tr><td>${esc(new Date(row.time).toLocaleString('zh-CN', {timeZone: 'Asia/Shanghai', hour12: false}))}</td><td>${esc(row.label)}</td><td>${esc(formatDataValue(row.value, ''))}</td><td>${esc(row.unit)}</td><td>${esc(row.quality || '')}</td></tr>`).join('') +
+    '</tbody>';
+}
+
+async function refreshData() {
+  if (!dataCatalog) await loadDataCatalog();
+  if (dataActiveRange !== 'custom') setDataRange(dataActiveRange);
+  const keys = [...dataSelection];
+  if (!keys.length) {
+    destroyDataCharts();
+    $('dataCharts').innerHTML = '<p class="data-chart-empty">请选择左侧测点。</p>';
+    $('dataTable').innerHTML = '';
+    $('dataStatus').textContent = '未选择测点';
+    return;
+  }
+  const request = ++dataRequestId;
+  const {from, to} = dataQueryRange();
+  const query = new URLSearchParams({from: from.toISOString(), to: to.toISOString(), series: keys.join(',')});
+  if ($('dataSegment').value) query.set('segment_id', $('dataSegment').value);
+  $('dataStatus').textContent = '正在查询数据库…';
+  try {
+    const result = await api('/series?' + query);
+    if (request !== dataRequestId) return;
+    dataLastResponse = result;
+    renderDataCharts(result);
+    renderDataTable(result);
+    const count = result.series.reduce((sum, item) => sum + item.points.length, 0);
+    $('dataStatus').textContent = `显示 ${result.series.length} 条曲线，${count} 个数据点`;
+    $('dataUpdated').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', {hour12: false})}`;
+  } catch (error) {
+    if (request !== dataRequestId) return;
+    $('dataStatus').textContent = `查询失败：${error.message}`;
+  }
+}
+
+async function openDataPage() {
+  await refreshSegments();
+  if (!dataCatalog) await loadDataCatalog();
+  if (!$('dataFrom').value || !$('dataTo').value) setDataRange('1h');
+  await refreshData();
+}
+
+async function navigateToData() {
   document.querySelectorAll('.page').forEach(p => p.hidden = p.id !== 'data');
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.page === 'data'));
   $('pageTitle').textContent = titles.data;
-  await refreshRuns();
-  $('runSelect').value = run;
-  $('fileSelect').value = files[point.measurement];
-  const result = await api('/history?' + new URLSearchParams({run,file:'readings.csv',sensor_id:point.sensor_id || point.sensorId,measurement:point.measurement,column,limit:'300'}));
-  historyRows = result.rows.map(r => ({Timestamp:r.ReadTimestamp, [column]:r.Quality === 'ok' && r.Value !== '' ? Number(r.Value) : null, Quality:r.Quality, Source:r.SimulationMode}));
-  $('historyTable').innerHTML = '<thead><tr><th>采样时间</th><th>测量值</th><th>质量</th><th>来源</th></tr></thead><tbody>' + historyRows.map(r => `<tr><td>${esc(r.Timestamp)}</td><td>${number(r[column],2)} ${esc(point.unit)}</td><td>${esc(r.Quality)}</td><td>${esc(r.Source)}</td></tr>`).join('') + '</tbody>';
-  $('historyChartBox').hidden = false;
-  options('historyColumn',[column],column);
-  historyChart();
-  if (!historyRows.length) notice('该测点在当前实验中尚无采集记录');
+}
+
+async function showPointHistory(point) {
+  if (!point) return;
+  const key = dataKey(point);
+  await navigateToData();
+  await refreshSegments();
+  if (!dataCatalog) await loadDataCatalog();
+  const exists = dataCatalog.groups.some(group => group.series.some(item => item.key === key));
+  if (!exists) {
+    notice('该测点暂无历史数据接口');
+    return;
+  }
+  dataSelection = new Set([key]);
+  renderDataGroups();
+  setDataRange('1h');
+  await refreshData();
 }
 $('deviceRows').addEventListener('click', event => {
   const button = event.target.closest('[data-point-history]');
@@ -997,55 +1260,64 @@ $('deviceRows').addEventListener('click', event => {
 });
 window.addEventListener('sensor:history', event => guarded(() => showPointHistory(event.detail))());
 
-function historyChart() {
-  draw($('historyChart'), historyRows, $('historyColumn').value, 'Timestamp');
-}
-
-$('loadHistory').onclick = guarded(async () => {
-  const q = new URLSearchParams({
-    file: $('fileSelect').value,
-    run: $('runSelect').value
-  });
-  historyRows = (await api('/history?' + q)).rows;
-  if ($('fileSelect').value === 'fan_speed_raw.csv') {
-  historyRows = historyRows.map(row => {
-    const valid =
-      row.quality === 'ok' &&
-      row.value != null &&
-      String(row.value).trim() !== '' &&
-      Number.isFinite(Number(row.value));
-
-    return {
-      Timestamp: row.timestamp,
-      '空调送风速度 (m/s)': valid ? Number(row.value) : null,
-      '数据状态': row.quality,
-      '错误信息': row.error || ''
-    };
-  });
-}
-
-  const columns = Object.keys(historyRows[0] || {});
-  $('historyTable').innerHTML = '<thead><tr>' + columns.map(c => `<th>${esc(c)}</th>`).join('') + '</tr></thead><tbody>' + historyRows.map(r => '<tr>' + columns.map(c => `<td>${esc(r[c])}</td>`).join('') + '</tr>').join('') + '</tbody>';
-  const numeric = columns.filter(c => c !== 'Timestamp' && historyRows.some(r => r[c] !== '' && Number.isFinite(Number(r[c]))));
-  $('historyChartBox').hidden = !columns.includes('Timestamp') || !numeric.length;
-  if (!$('historyChartBox').hidden) {
-    options('historyColumn', numeric);
-    historyChart();
+document.querySelectorAll('[data-data-range]').forEach(button => {
+  button.addEventListener('click', guarded(async () => {
+    setDataRange(button.dataset.dataRange);
+    await refreshData();
+  }));
+});
+$('dataFrom').addEventListener('change', () => {
+  dataActiveRange = 'custom';
+  document.querySelectorAll('[data-data-range]').forEach(button => button.classList.remove('active'));
+});
+$('dataTo').addEventListener('change', () => {
+  dataActiveRange = 'custom';
+  document.querySelectorAll('[data-data-range]').forEach(button => button.classList.remove('active'));
+});
+$('dataApply').onclick = guarded(refreshData);
+$('dataRefresh').onclick = guarded(refreshData);
+$('dataSegment').addEventListener('change', guarded(refreshData));
+$('dataSearch').addEventListener('input', renderDataGroups);
+$('dataGroups').addEventListener('change', event => {
+  const input = event.target.closest('[data-series-key]');
+  if (!input) return;
+  if (input.checked) dataSelection.add(input.dataset.seriesKey);
+  else dataSelection.delete(input.dataset.seriesKey);
+});
+$('dataLive').addEventListener('change', () => {
+  if (dataLiveTimer) clearInterval(dataLiveTimer);
+  dataLiveTimer = null;
+  if ($('dataLive').checked) {
+    dataLiveTimer = setInterval(() => {
+      if (!$('data').hidden) refreshData();
+    }, 5000);
   }
 });
-
-$('historyColumn').onchange = historyChart;
-
-$('downloadCsv').onclick = () => {
-  window.location.href = window.playgroundAppUrl('api/download?' + new URLSearchParams({
-    file: $('fileSelect').value,
-    run: $('runSelect').value
-  }));
-};
-
-$('alignData').onclick = guarded(async () => {
-  const r = await api('/align', {});
-  notice(`当前实验已生成 ${r.rows} 行对齐数据`);
+$('dataExport').onclick = guarded(async () => {
+  if (!dataLastResponse) await refreshData();
+  if (!dataLastResponse) return;
+  const rows = [];
+  for (const item of dataLastResponse.series) {
+    for (const point of item.points) {
+      rows.push({
+        timestamp: new Date(point.t).toISOString(),
+        series: item.label,
+        key: item.key,
+        value: point.v == null ? '' : point.v,
+        unit: item.unit,
+        quality: point.q || '',
+      });
+    }
+  }
+  const columns = ['timestamp', 'series', 'key', 'value', 'unit', 'quality'];
+  const csv = [columns.join(',')].concat(rows.map(row =>
+    columns.map(column => `"${String(row[column] ?? '').replaceAll('"', '""')}"`).join(',')
+  )).join('\n');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'}));
+  link.download = `runtime-data-${new Date().toISOString().slice(0, 19).replaceAll(':', '-')}.csv`;
+  link.click();
+  URL.revokeObjectURL(link.href);
 });
 
 window.addEventListener('resize', () => {

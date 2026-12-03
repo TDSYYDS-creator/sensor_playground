@@ -72,8 +72,8 @@ async function main() {
     });
     const proxyPort=await listen(proxy);
     let cookie='';
-    async function request(resource,{data,csrf,requestOrigin=origin,sendCookie=true}={}) {
-      const headers={};if(sendCookie&&cookie)headers.Cookie=cookie;
+    async function request(resource,{data,csrf,requestOrigin=origin,sendCookie=true,headers={}}={}) {
+      if(sendCookie&&cookie)headers.Cookie=cookie;
       if(data!==undefined){headers['Content-Type']='application/json';headers.Origin=requestOrigin;}
       if(csrf)headers['X-CSRF-Token']=csrf;
       const r=await fetch(`http://127.0.0.1:${proxyPort}${resource}`,{method:data===undefined?'GET':'POST',headers,body:data===undefined?undefined:JSON.stringify(data)});
@@ -88,7 +88,18 @@ async function main() {
       const r=await request(resource);
       check(asset+' loads under VPN prefix',r.status===200);
     }
-    check('Assets are relative and login waits for JavaScript',html.includes('href="./style.css"')&&html.includes('src="./urls.js?v=')&&html.includes('src="./app.js?v=')&&html.includes('id="loginSubmit" disabled'));
+    for(const file of ['digital-twin.bundle.js','models/data_center_lab.glb']) {
+      const resource=prefix+file+'?v=cache-test';
+      const expected=fs.readFileSync(path.join(__dirname,'public',file));
+      const compressed=await request(resource,{headers:{'Accept-Encoding':'gzip'}});
+      const tag=compressed.headers.get('etag');
+      check(file+' transfers fewer bytes and decodes to the original',compressed.headers.get('content-encoding')==='gzip'&&Number(compressed.headers.get('content-length'))<expected.length&&Buffer.from(await compressed.arrayBuffer()).equals(expected));
+      const fresh=await request(resource,{headers:{'Accept-Encoding':'gzip','If-None-Match':tag}});
+      check(file+' revalidates without a response body',tag&&fresh.status===304&&fresh.headers.get('cache-control')==='private, no-cache'&&fresh.headers.get('vary')==='Accept-Encoding'&&(await fresh.arrayBuffer()).byteLength===0);
+      const stale=await request(resource,{headers:{'Accept-Encoding':'gzip;q=0, *;q=1','If-None-Match':'"old-version"'}});
+      check(file+' serves current bytes when the validator is stale',stale.status===200&&stale.headers.get('etag')===tag&&!stale.headers.has('content-encoding')&&Buffer.from(await stale.arrayBuffer()).equals(expected));
+    }
+    check('Assets are relative and login waits for JavaScript',/href="\.\/style\.css(?:\?[^"\s]+)?"/.test(html)&&html.includes('src="./urls.js?v=')&&html.includes('src="./app.js?v=')&&html.includes('id="loginSubmit" disabled'));
     check('CSP still restricts scripts',landing.headers.get('content-security-policy').includes("script-src 'self'")&&!landing.headers.get('content-security-policy').includes('unsafe-inline'));
     check('Only exact configured gateway fingerprints permitted',cfg.web.trusted_proxy_script_hashes.every(hash=>landing.headers.get('content-security-policy').includes(`'${hash}'`))&&!landing.headers.get('content-security-policy').includes('unsafe-eval'));
     const loginPath=new URL(appUrl('api/login',page)).pathname;
@@ -100,7 +111,8 @@ async function main() {
     check('HttpOnly and SameSite cookie retained',login.headers.get('set-cookie').includes('HttpOnly')&&login.headers.get('set-cookie').includes('SameSite=Strict'));
     check('Session survives next proxied request',(await request(prefix+'api/session')).status===200);
     check('Anonymous data remains protected',(await request(prefix+'api/status',{sendCookie:false})).status===401);
-    check('Authenticated status forwarded',(await request(prefix+'api/status')).status===200);
+    const status=await request(prefix+'api/status');
+    check('Authenticated status forwarded without caching',status.status===200&&status.headers.get('cache-control')==='no-store');
     check('Missing CSRF remains rejected',(await request(prefix+'api/align',{data:{}})).status===403);
     check('Valid CSRF forwarded through proxy',(await request(prefix+'api/align',{data:{},csrf:auth.csrf})).status===200);
     check('CX manual route requires login',(await request(prefix+'api/ac/manual',{data:{command:'fan',value:'5'},sendCookie:false})).status===401);

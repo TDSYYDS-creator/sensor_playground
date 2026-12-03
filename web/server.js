@@ -4,6 +4,8 @@ const http=require('node:http');
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
+const {promisify}=require('node:util');
+const gzip=promisify(require('node:zlib').gzip);
 const {contentSecurityPolicy}=require('./security');
 const {UserStore,AuthLimiter,AuthError,publicUser}=require('./auth');
 const root=path.resolve(__dirname,'..');
@@ -15,14 +17,50 @@ const userRelative=path.relative(root,userFile);
 if(userRelative.startsWith('..')||path.isAbsolute(userRelative))throw new Error('User database must remain inside project');
 const users=new UserStore(userFile),limiter=new AuthLimiter(),sessions=new Map();
 const assets={'/':['index.html','text/html; charset=utf-8'],'/bootstrap.js':['bootstrap.js','application/javascript; charset=utf-8'],'/app.js':['app.js','application/javascript; charset=utf-8'],'/urls.js':['urls.js','application/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8']};
-Object.assign(assets, {'/digital-twin.css':['digital-twin.css','text/css; charset=utf-8'],'/digital-twin.bundle.js':['digital-twin.bundle.js','application/javascript; charset=utf-8'],'/models/data_center_lab.glb':['models/data_center_lab.glb','model/gltf-binary']});
+Object.assign(assets, {'/digital-twin.css':['digital-twin.css','text/css; charset=utf-8'],'/digital-twin.bundle.js':['digital-twin.bundle.js','application/javascript; charset=utf-8'],'/models/data_center_lab.glb':['models/data_center_lab.glb','model/gltf-binary'],'/vendor/echarts.min.js':['vendor/echarts.min.js','application/javascript; charset=utf-8']});
+const cacheableAssets=new Set(['digital-twin.bundle.js','models/data_center_lab.glb','vendor/echarts.min.js']);
+const assetCache=new Map();
 const trustedProxyOrigins=new Set(cfg.web.trusted_proxy_origins||[]);
 for(const origin of trustedProxyOrigins){const parsed=new URL(origin);if(parsed.protocol!=='https:'||parsed.origin!==origin)throw new Error('Trusted proxy origins require an exact HTTPS origin');}
-const getRoutes=new Set(['/status','/server-history','/policies','/policies/source','/runs','/history','/download']);
+const getRoutes=new Set(['/status','/server-history','/policies','/policies/source','/runs','/history','/download','/catalog','/series']);
 const postRoutes=new Set(['/ac/manual','/manual','/control','/intervals','/policies/save','/policies/deploy','/policies/deactivate','/align','/disturbances']);
 const csp=contentSecurityPolicy(cfg.web);
 function equal(a,b){const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&crypto.timingSafeEqual(x,y);}
 function reply(res,status,body,type='application/json',extra={}){res.writeHead(status,{'X-Playground-Instance':process.env.PLAYGROUND_INSTANCE_ID||'','Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':csp,...extra});res.end(Buffer.isBuffer(body)||typeof body==='string'?body:JSON.stringify(body));}
+function acceptsGzip(header=''){
+  const encodings=new Map(header.toLowerCase().split(',').map(value=>{
+    const [name,quality='q=1']=value.trim().split(/\s*;\s*/);
+    return [name,Number(quality.slice(2))];
+  }));
+  return (encodings.get('gzip')??encodings.get('*')??0)>0;
+}
+async function serveCachedAsset(req,res,file,type){
+  const stat=fs.statSync(file,{bigint:true});
+  const version=`${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  let asset=assetCache.get(file);
+  if(asset?.version!==version){
+    const content=fs.readFileSync(file);
+    const hash=crypto.createHash('sha256').update(content).digest('hex');
+    // Both encodings have the same decoded content and share a weak validator.
+    asset={version,content,tag:`"${hash}"`};
+    assetCache.set(file,asset);
+  }
+  const headers={'Cache-Control':'private, no-cache',Vary:'Accept-Encoding',ETag:`W/${asset.tag}`};
+  const validators=(req.headers['if-none-match']||'').split(',').map(tag=>tag.trim().replace(/^W\//,''));
+  if(validators.includes('*')||validators.includes(asset.tag))return reply(res,304,'',type,headers);
+
+  let content=asset.content;
+  if(acceptsGzip(req.headers['accept-encoding'])){
+    asset.compressed??=gzip(content).catch(error=>{
+      asset.compressed=undefined;
+      throw error;
+    });
+    content=await asset.compressed;
+    headers['Content-Encoding']='gzip';
+  }
+  headers['Content-Length']=content.length;
+  return reply(res,200,content,type,headers);
+}
 async function body(req){let size=0,parts=[];for await(const part of req){size+=part.length;if(size>100000)throw new AuthError('请求内容过大');parts.push(part);}let data;try{data=JSON.parse(Buffer.concat(parts).toString('utf8')||'{}');}catch{throw new AuthError('请求必须是有效JSON');}if(!data||typeof data!=='object'||Array.isArray(data))throw new AuthError('请求必须是JSON对象');return data;}
 async function forward(route,method='GET',data,actor){return fetch(`http://${cfg.api.host}:${cfg.api.port}${route}`,{method,headers:{Authorization:`Bearer ${apiToken}`,'Content-Type':'application/json',...(actor?{'X-Playground-Actor':encodeURIComponent(actor.username),'X-Playground-Role':actor.role}:{})},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(15000)});}
 async function audit(event,actor,target=''){
@@ -38,7 +76,12 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://localhost'),host=req.headers.host||'';
     const hostname=host.startsWith('[')?host.slice(1,host.indexOf(']')):host.split(':')[0];
     if(cfg.web.host==='127.0.0.1'&&!['127.0.0.1','localhost','::1'].includes(hostname))return reply(res,403,{error:'Invalid host'});
-    if(req.method==='GET'&&assets[url.pathname]){const [name,type]=assets[url.pathname];return reply(res,200,fs.readFileSync(path.join(__dirname,'public',name)),type);}
+    if(req.method==='GET'&&assets[url.pathname]){
+      const [name,type]=assets[url.pathname];
+      const file=path.join(__dirname,'public',name);
+      if(cacheableAssets.has(name))return await serveCachedAsset(req,res,file,type);
+      return reply(res,200,fs.readFileSync(file),type);
+    }
     if(req.method==='POST'&&req.headers.origin&&req.headers.origin!==`http://${host}`&&req.headers.origin!==`https://${host}`&&!trustedProxyOrigins.has(req.headers.origin))return reply(res,403,{error:'Origin rejected'});
     const id=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith('playground_session='))?.split('=')[1];
     const candidate=sessions.get(id);
