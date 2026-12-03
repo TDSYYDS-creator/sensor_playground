@@ -575,6 +575,208 @@ p {
   margin-left: 7px;
 }
 
+.energy-overview {
+  margin-top: 4px;
+}
+
+.energy-overview-header,
+.energy-overview-meta,
+.energy-card-head,
+.energy-value {
+  display: flex;
+  align-items: center;
+}
+
+.energy-overview-header {
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.energy-overview-header h2 {
+  margin: 0;
+}
+
+.energy-subtitle {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.energy-overview-meta {
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.energy-badge {
+  padding: 5px 10px;
+  border: 1px solid #2d5a54;
+  border-radius: 999px;
+  background: #122f2c;
+  color: var(--accent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.energy-badge[data-quality="partial"],
+.energy-badge[data-quality="not_connected"] {
+  border-color: #6b512b;
+  background: #2b2418;
+  color: #f0c27a;
+}
+
+.energy-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.energy-card {
+  position: relative;
+  min-width: 0;
+  padding: 17px 18px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: linear-gradient(155deg, #162936 0%, #101d27 100%);
+  overflow: hidden;
+}
+
+.energy-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: #74a9ff;
+  opacity: .9;
+}
+
+.energy-card-pv::before { background: #f5c85f; }
+.energy-card-bike::before { background: #ff9d6e; }
+.energy-card-battery::before { background: var(--accent); }
+.energy-card-load::before { background: #74a9ff; }
+
+.energy-card-head {
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.energy-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #162b36;
+  color: #7f9bad;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.energy-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #183c38;
+  color: var(--accent);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.energy-chip.is-offline,
+.energy-chip.is-unknown {
+  background: #2b2418;
+  color: #f0c27a;
+}
+
+.energy-value {
+  gap: 6px;
+  align-items: baseline;
+  margin: 12px 0 5px;
+}
+
+.energy-value strong {
+  color: var(--ink);
+  font-size: 32px;
+  font-weight: 500;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.energy-value small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.energy-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.energy-note b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.energy-card-battery progress {
+  width: 100%;
+  height: 8px;
+  margin: 8px 0 4px;
+  accent-color: var(--accent);
+}
+
+.energy-card-wide {
+  grid-column: span 3;
+}
+
+.energy-device-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.energy-device {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #0f1c25;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.energy-device::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 7px #6ae5c188;
+}
+
+.energy-device.is-offline::before,
+.energy-device.is-unknown::before {
+  background: #f0c27a;
+  box-shadow: none;
+}
+
+@media (max-width: 1100px) {
+  .energy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .energy-card-wide { grid-column: span 2; }
+}
+
+@media (max-width: 600px) {
+  .energy-grid { grid-template-columns: 1fr; }
+  .energy-card-wide { grid-column: span 1; }
+  .energy-overview-header { align-items: flex-start; flex-direction: column; }
+  .energy-overview-meta { justify-content: flex-start; }
+  .energy-value strong { font-size: 27px; }
+}
+
 .panel {
   border: 1px solid var(--line);
   border-radius: 10px;

@@ -76,6 +76,13 @@ CREATE TABLE IF NOT EXISTS server_samples (
     payload_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS energy_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    segment_id TEXT,
+    payload_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS trials (
     trial_id TEXT PRIMARY KEY,
     name TEXT,
@@ -92,6 +99,7 @@ CREATE INDEX IF NOT EXISTS idx_samples_segment_time ON samples(segment_id, times
 CREATE INDEX IF NOT EXISTS idx_actions_time ON actions(timestamp);
 CREATE INDEX IF NOT EXISTS idx_events_time ON events(timestamp);
 CREATE INDEX IF NOT EXISTS idx_server_samples_time ON server_samples(timestamp);
+CREATE INDEX IF NOT EXISTS idx_energy_samples_time ON energy_samples(timestamp);
 """
 
 
@@ -200,7 +208,7 @@ class PlatformStorage:
         return [dict(row) for row in rows]
 
     # ------------------------------------------------------------------ writes
-    def append_cycle(self, timestamp, readings, server_sample=None):
+    def append_cycle(self, timestamp, readings, server_sample=None, energy_sample=None):
         ts = timestamp.isoformat() if hasattr(timestamp, "isoformat") else str(timestamp)
         with self.lock:
             try:
@@ -222,6 +230,11 @@ class PlatformStorage:
                     self.conn.execute(
                         "INSERT INTO server_samples (timestamp, segment_id, payload_json) VALUES (?, ?, ?)",
                         (ts, self._segment_id, json.dumps(server_sample, ensure_ascii=False, allow_nan=False)),
+                    )
+                if energy_sample is not None:
+                    self.conn.execute(
+                        "INSERT INTO energy_samples (timestamp, segment_id, payload_json) VALUES (?, ?, ?)",
+                        (ts, self._segment_id, json.dumps(energy_sample, ensure_ascii=False, allow_nan=False)),
                     )
                 self.conn.commit()
             except Exception:
@@ -399,6 +412,15 @@ class PlatformStorage:
         with self.lock:
             rows = self.conn.execute(
                 "SELECT payload_json FROM server_samples ORDER BY id DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        result = [json.loads(r["payload_json"]) for r in rows]
+        result.reverse()
+        return result
+
+    def energy_history(self, limit=300):
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT payload_json FROM energy_samples ORDER BY id DESC LIMIT ?", (int(limit),)
             ).fetchall()
         result = [json.loads(r["payload_json"]) for r in rows]
         result.reverse()

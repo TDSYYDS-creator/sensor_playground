@@ -78,6 +78,14 @@ timestamp, segment_id, event, details_json, simulation_mode
 timestamp, segment_id, payload_json
 ```
 
+### `energy_samples`
+
+实验室环境与能源快照（温湿度、CO2、光照、光伏、单车、蓄电池、负载）：
+
+```sql
+timestamp, segment_id, payload_json
+```
+
 ### `trials`（预留）
 
 正式策略对比实验时可使用；日常运行不需要。
@@ -92,6 +100,22 @@ timestamp, segment_id, payload_json
 4. 更新内存中的当前读数和最近观测，供 `/status` 使用。
 
 网页 `/status` 仍按 `web_poll_interval` 刷新，但不触发新的采样或写库。
+
+## 能源与环境接口
+
+`/status` 增加 `energy` 对象：
+
+```text
+lab.temperature_c / humidity_pct / co2_ppm / illuminance_lux
+pv.power_w / energy_today_kwh / status
+bike.power_w / energy_today_kwh / status
+battery.soc_pct / power_w / status
+loads.ac_power_w / other_it_power_w
+devices[]
+quality
+```
+
+模拟模式由 `energy_simulator.py` 生成；硬件模式下没有接口的字段保持空值，并由前端显示为 `—`。实验室温湿度优先取 `DEV_19`，CO2/光照/光伏功率优先取对应注册表测点，缺失时才使用模拟值或在硬件模式下留空。
 
 ## 兼容接口
 

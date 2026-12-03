@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sensor Playground · 闭环实验室</title>
-    <link rel="stylesheet" href="./style.css">
-    <link rel="stylesheet" href="./digital-twin.css?v=20261202-alarm">
+    <link rel="stylesheet" href="./style.css?v=20261203-energy">
+    <link rel="stylesheet" href="./digital-twin.css?v=20261203-categories">
   </head>
   <body>
     <div id="login" class="login">
@@ -133,6 +133,15 @@
                   <input type="checkbox" id="twinAllCards" checked>
                   展开全部测点卡片
                 </label>
+                <div class="twin-color-legend" aria-label="测点颜色说明">
+                  <span><i class="is-server"></i>服务器</span>
+                  <span><i class="is-ac"></i>空调</span>
+                  <span><i class="is-glass"></i>玻璃房壁</span>
+                  <span><i class="is-pv"></i>光伏</span>
+                  <span><i class="is-battery"></i>电池</span>
+                  <span><i class="is-bike"></i>单车</span>
+                  <span><i class="is-room"></i>房间/其他</span>
+                </div>
                 <hr>
                 <strong>
                   选中对象
@@ -220,7 +229,80 @@
             <canvas id="serverHistoryChart" role="img" aria-label="服务器测点历史趋势" hidden></canvas>
           </dialog>
 
-          <div id="metrics" class="metrics"></div>
+          <section id="energyOverview" class="panel energy-overview" aria-labelledby="energyOverviewTitle">
+            <div class="energy-overview-header">
+              <div>
+                <h2 id="energyOverviewTitle">实验室环境与能源</h2>
+                <p class="energy-subtitle">玻璃房外 · 实验室内</p>
+              </div>
+              <div class="energy-overview-meta">
+                <span id="energyQuality" class="energy-badge">等待数据</span>
+                <span id="energyUpdated" class="server-meta"></span>
+              </div>
+            </div>
+
+            <div class="energy-grid">
+              <article class="energy-card">
+                <div class="energy-card-head"><span>实验室温度</span><span class="energy-tag">环境</span></div>
+                <div class="energy-value"><strong id="energyLabTemp">—</strong><small>°C</small></div>
+                <p class="energy-note">玻璃房外 · 实验室内</p>
+              </article>
+
+              <article class="energy-card">
+                <div class="energy-card-head"><span>实验室湿度</span><span class="energy-tag">环境</span></div>
+                <div class="energy-value"><strong id="energyLabHumidity">—</strong><small>%RH</small></div>
+                <p class="energy-note">室内空气相对湿度</p>
+              </article>
+
+              <article class="energy-card">
+                <div class="energy-card-head"><span>CO₂ 浓度</span><span class="energy-tag">环境</span></div>
+                <div class="energy-value"><strong id="energyCo2">—</strong><small>ppm</small></div>
+                <p class="energy-note">实验室空气质量</p>
+              </article>
+
+              <article class="energy-card">
+                <div class="energy-card-head"><span>光照强度</span><span class="energy-tag">环境</span></div>
+                <div class="energy-value"><strong id="energyLight">—</strong><small>lx</small></div>
+                <p class="energy-note">实验室内自然光</p>
+              </article>
+
+              <article class="energy-card energy-card-pv">
+                <div class="energy-card-head"><span>光伏发电</span><span id="energyPvStatus" class="energy-chip">—</span></div>
+                <div class="energy-value"><strong id="energyPvPower">—</strong><small>W</small></div>
+                <p class="energy-note">今日发电量 <b id="energyPvToday">—</b><small>kWh</small></p>
+              </article>
+
+              <article class="energy-card energy-card-bike">
+                <div class="energy-card-head"><span>动感单车</span><span class="energy-tag">人力发电</span></div>
+                <div class="energy-value"><strong id="energyBikePower">—</strong><small>W</small></div>
+                <p class="energy-note">今日累计 <b id="energyBikeToday">—</b><small>kWh</small></p>
+              </article>
+
+              <article class="energy-card energy-card-battery">
+                <div class="energy-card-head"><span>蓄电池</span><span id="energyBatteryState" class="energy-chip">—</span></div>
+                <div class="energy-value"><strong id="energyBatterySoc">—</strong><small>%</small></div>
+                <progress id="energyBatteryBar" max="100" value="0" aria-label="蓄电池剩余电量"></progress>
+                <p class="energy-note">当前功率 <b id="energyBatteryPower">—</b><small>W</small></p>
+              </article>
+
+              <article class="energy-card energy-card-load">
+                <div class="energy-card-head"><span>空调功率</span><span class="energy-tag">负载</span></div>
+                <div class="energy-value"><strong id="energyAcPower">—</strong><small>W</small></div>
+                <p class="energy-note">机房空调当前功率</p>
+              </article>
+
+              <article class="energy-card energy-card-load">
+                <div class="energy-card-head"><span>其他 IT 设备</span><span class="energy-tag">负载</span></div>
+                <div class="energy-value"><strong id="energyItPower">—</strong><small>W</small></div>
+                <p class="energy-note">不受控 IT 设备合计</p>
+              </article>
+
+              <article class="energy-card energy-card-wide">
+                <div class="energy-card-head"><span>设备状态</span><span class="energy-tag">能量系统</span></div>
+                <div id="energyDevices" class="energy-device-row"><span class="energy-note">等待数据</span></div>
+              </article>
+            </div>
+          </section>
 
           <div class="panel" hidden>
             <div class="section-heading">
@@ -241,7 +323,7 @@
             <p class="muted">数据来源以状态栏的“模拟数据 / 实测数据”为准。待绑定或缺少协议的测点不生成读数，三维位置待确认的标签仅作示意。</p>
           </div>
 
-          <div class="panel">
+          <div class="panel" hidden>
             <h2>设备与通信状态</h2>
 
             <div class="table-wrap">
@@ -544,7 +626,7 @@
     </dialog>
     <script src="./bootstrap.js?v=20261119-users1"></script>
     <script src="./urls.js?v=20261119-users1"></script>
-    <script src="./app.js?v=20261202-storage"></script>
-    <script src="./digital-twin.bundle.js?v=20261202-alarm" defer></script>
+    <script src="./app.js?v=20261203-energy"></script>
+    <script src="./digital-twin.bundle.js?v=20261203-points" defer></script>
   </body>
 </html>

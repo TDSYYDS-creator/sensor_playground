@@ -361,7 +361,111 @@ function renderServerTelemetry(telemetry = {}) {
   });
   serverPeripheral('serverNetwork', serverList(sample.network), nic => ({
     value: `接收 ${serverValue(nic.rx_mbps, 'Mbps', 1)} · 发送 ${serverValue(nic.tx_mbps, 'Mbps', 1)}`,
+  })); 
+}
+
+const energyDeviceStatus = {
+  online: '在线',
+  offline: '离线',
+  warning: '告警',
+  fault: '故障',
+  unknown: '未接入',
+};
+
+const energyQualityText = {
+  ok: '实测数据',
+  simulated: '模拟数据',
+  partial: '部分实测',
+  not_connected: '未接入',
+};
+
+function energyText(value, digits = 1) {
+  if (value === null || value === undefined || value === '') return '—';
+  const numeric = Number(value);
+  return Number.isFinite(numeric)
+    ? numeric.toLocaleString('zh-CN', {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      })
+    : '—';
+}
+
+function energySet(id, value) {
+  const element = $(id);
+  if (element) element.textContent = value;
+}
+
+function renderEnergy(energy) {
+  const badge = $('energyQuality');
+  const updated = $('energyUpdated');
+  const devices = $('energyDevices');
+  if (!energy) {
+    badge.textContent = '等待数据';
+    badge.dataset.quality = 'not_connected';
+    updated.textContent = '';
+    devices.innerHTML = '<span class="energy-note">等待数据</span>';
+    return;
+  }
+
+  const lab = energy.lab || {};
+  const pv = energy.pv || {};
+  const bike = energy.bike || {};
+  const battery = energy.battery || {};
+  const loads = energy.loads || {};
+
+  energySet('energyLabTemp', energyText(lab.temperature_c, 1));
+  energySet('energyLabHumidity', energyText(lab.humidity_pct, 1));
+  energySet('energyCo2', energyText(lab.co2_ppm, 0));
+  energySet('energyLight', energyText(lab.illuminance_lux, 0));
+
+  energySet('energyPvPower', energyText(pv.power_w, 0));
+  energySet('energyPvToday', energyText(pv.energy_today_kwh, 2));
+  energySet('energyBikePower', energyText(bike.power_w, 0));
+  energySet('energyBikeToday', energyText(bike.energy_today_kwh, 2));
+
+  energySet('energyBatterySoc', energyText(battery.soc_pct, 1));
+  energySet('energyAcPower', energyText(loads.ac_power_w, 0));
+  energySet('energyItPower', energyText(loads.other_it_power_w, 0));
+
+  const batteryBar = $('energyBatteryBar');
+  const soc = Number(battery.soc_pct);
+  batteryBar.value = Number.isFinite(soc) ? Math.max(0, Math.min(100, soc)) : 0;
+
+  const batteryPower = battery.power_w === null || battery.power_w === undefined || battery.power_w === ''
+    ? NaN
+    : Number(battery.power_w);
+  if (Number.isFinite(batteryPower)) {
+    const state = batteryPower > 5 ? '充电' : batteryPower < -5 ? '放电' : '待机';
+    energySet('energyBatteryState', state);
+    energySet('energyBatteryPower', `${batteryPower > 0 ? '+' : ''}${energyText(batteryPower, 0)}`);
+  } else {
+    energySet('energyBatteryState', '未接入');
+    energySet('energyBatteryPower', '—');
+  }
+
+  const pvStatus = pv.status || 'unknown';
+  const pvBadge = $('energyPvStatus');
+  pvBadge.textContent = energyDeviceStatus[pvStatus] || pvStatus;
+  pvBadge.className = `energy-chip is-${pvStatus}`;
+
+  const quality = energy.quality || 'not_connected';
+  badge.textContent = energyQualityText[quality] || quality;
+  badge.dataset.quality = quality;
+
+  const stamp = energy.timestamp ? new Date(energy.timestamp) : null;
+  updated.textContent = stamp && Number.isFinite(stamp.getTime())
+    ? `更新于 ${stamp.toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })}`
+    : '';
+
+  const rows = Array.isArray(energy.devices) ? energy.devices : [];
+  devices.replaceChildren(...rows.map(device => {
+    const status = device.status || 'unknown';
+    const item = document.createElement('span');
+    item.className = `energy-device is-${status}`;
+    item.textContent = `${device.label || device.key || '设备'} · ${energyDeviceStatus[status] || status}`;
+    return item;
   }));
+  if (!rows.length) devices.innerHTML = '<span class="energy-note">暂无设备状态</span>';
 }
 
 function serverHistoryMetrics() {
@@ -439,6 +543,7 @@ function renderStatus(s) {
     setStatusPolling(s.intervals.web_poll_interval);
   }
   renderServerTelemetry(s.server_telemetry);
+  renderEnergy(s.energy);
   // 缓存最近一次状态，解决模型晚于状态数据加载的问题。
   window.twinTelemetry = {
     data: s,
@@ -452,7 +557,7 @@ function renderStatus(s) {
     const panel = document.createElement('div');
     panel.id = 'windReading';
     panel.className = 'panel';
-    $('metrics').before(panel);
+    $('energyOverview').before(panel);
   }
   // 风速数值显示
   const w = s.fan_speed || {};
@@ -529,74 +634,7 @@ function renderStatus(s) {
         : null;
   }
 
-  const byRole = role => s.points.filter(p => p.role === role);
-  const serverPoints = {
-    inletVelocity: byRole('server_inlet_velocity').map(p => p.sensor_id),
-    inletTemperature: byRole('server_inlet_temperature').map(p => p.sensor_id),
-    outletVelocity: byRole('server_outlet_velocity').map(p => p.sensor_id),
-    outletTemperature: byRole('server_outlet_temperature').map(p => p.sensor_id),
-  };
-  const serverPowers = o.server_powers;
-  const m = 
-  [
-    ['室内温度', o.air_temperature, '°C'], 
-    ['室内湿度', o.humidity, '%RH'],
-    ['室外温度', o.outdoor_temperature, '°C'],
-    ['墙体温度', o.wall_temperature, '°C'], 
-    // ['服务器风速', o.server_velocity, 'm/s'], 
-    ...serverPoints.inletVelocity.map((id, i) => [
-      `服务器进风口风速 ${i + 1}`,
-      pointValue(id, 'velocity'),
-      'm/s'
-    ]),
-
-    ...serverPoints.inletTemperature.map((id, i) => [
-      `服务器进风口温度 ${i + 1}`,
-      pointValue(id, 'temperature'),
-      '°C'
-    ]),
-
-    ...serverPoints.outletVelocity.map((id, i) => [
-      `服务器出风口风速 ${i + 1}`,
-      pointValue(id, 'velocity'),
-      'm/s'
-    ]),
-
-    ...serverPoints.outletTemperature.map((id, i) => [
-      `服务器出风口温度 ${i + 1}`,
-      pointValue(id, 'temperature'),
-      '°C'
-    ]),
-
-    ['空调送风温度', o.supply_temperature, '°C'], 
-    // ['空调送风速度', o.supply_velocity, 'm/s'], 
-    [
-      '空调送风速度',
-      s.sensor_profile === 'site' ? o.supply_velocity : w.quality === 'ok' && w.value != null && Number.isFinite(Number(w.value))
-        ? Number(w.value)
-        : null,
-      'm/s'
-    ],
-    ['空调功率', o.ac_power, 'W'], 
-    // ['服务器总功率', o.server_powers.every(v => v !== null) ? o.server_powers.reduce((a, b) => a + b, 0) : null, 'W'], 
-    [
-      '服务器总功率',
-      serverPowers.every(v => v != null && Number.isFinite(Number(v)))
-        ? serverPowers.reduce((sum, value) => sum + Number(value), 0)
-        : null,
-      'W'
-    ],
-
-    ...serverPowers.map((power, i) => [
-      `服务器电源 ${i + 1}`,
-      power,
-      'W'
-    ]),
-
-    // ...o.server_powers.map((p, i) => [`服务器电源 ${i + 1}`, p, 'W']), 
-    ['门状态', o.door_open === null ? null : o.door_open, '0关 / 1开']
-  ];
-  $('metrics').innerHTML = m.map(([label, v, unit]) => `<article class="metric"><p>${label}</p><strong>${number(v, unit === 'W' || label === '门状态' ? 0 : 1)}</strong><small>${unit}</small></article>`).join('');
+  // 环境与能源数据由后端 energy 字段提供，在 renderEnergy 中渲染。
 
   // 设置观测正常/异常判断
   // $('connection').textContent = Object.keys(s.worker_errors).length ? '部分模块故障' : o.healthy ? `● 观测正常` : '● 观测异常';

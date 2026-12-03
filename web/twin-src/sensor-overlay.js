@@ -41,15 +41,6 @@ export function createSensorOverlay({ host, camera }) {
     return true;
   }
 
-  function belongsTo(object, ancestor) {
-    if (!ancestor) return false;
-
-    for (let p = object; p; p = p.parent) {
-      if (p === ancestor) return true;
-    }
-    return false;
-  }
-
   function readRawPoint(point, spec, staleSeconds) {
     if (!point) {
       return { ...spec, value: null, message: '没有对应测点' };
@@ -391,6 +382,182 @@ export function createSensorOverlay({ host, camera }) {
     return item;
   }
 
+  function energyNumber(value, digits = 0) {
+    if (value == null || value === '') return '—';
+    const numeric = Number(value);
+    return Number.isFinite(numeric)
+      ? numeric.toLocaleString('zh-CN', {
+          minimumFractionDigits: digits,
+          maximumFractionDigits: digits,
+        })
+      : '—';
+  }
+
+  function energyLine(label, value, unit, message) {
+    const line = document.createElement('strong');
+    line.className = 'twin-sensor-value';
+
+    if (label) {
+      const tag = document.createElement('small');
+      tag.textContent = label;
+      line.append(tag);
+    }
+
+    line.append(value == null ? `— ${unit || ''}` : `${value}${unit ? ` ${unit}` : ''}`);
+    if (value == null && message) line.title = message;
+    return line;
+  }
+
+  function updateEnergyItem(item) {
+    const data = window.twinTelemetry?.data;
+    const energy = data?.energy;
+    const lines = [];
+    let available = Boolean(energy);
+
+    if (!energy) {
+      lines.push(energyLine('', null, '', '等待能源数据'));
+    } else if (item.energyKey === 'battery') {
+      const battery = energy.battery || {};
+      const power = battery.power_w == null ? null : Number(battery.power_w);
+      const state = power == null ? '未接入'
+        : power > 5 ? '充电' : power < -5 ? '放电' : '待机';
+      lines.push(energyLine('电量', energyNumber(battery.soc_pct, 1), '%'));
+      lines.push(energyLine(state, power == null ? null : `${power > 0 ? '+' : ''}${energyNumber(power, 0)}`, 'W'));
+      available = battery.soc_pct != null || battery.power_w != null;
+    } else if (item.energyKey === 'pv') {
+      const pv = energy.pv || {};
+      lines.push(energyLine('光照', energyNumber(energy.lab?.illuminance_lux, 0), 'lx'));
+      lines.push(energyLine('发电', energyNumber(pv.power_w, 0), 'W'));
+      available = pv.power_w != null || energy.lab?.illuminance_lux != null;
+    } else {
+      const bike = energy.bike || {};
+      const power = bike.power_w == null ? null : Number(bike.power_w);
+      const moving = power == null ? '未接入' : power > 0 ? '有人在运动' : '无人运动';
+      lines.push(energyLine('功率', energyNumber(power, 0), 'W'));
+      lines.push(energyLine('状态', moving, ''));
+      available = power != null;
+    }
+
+    item.values.replaceChildren(...lines);
+    const source = energy?.quality === 'simulated' || data?.sensor_mode === 'simulation'
+      ? '模拟数据' : '实测数据';
+    item.meta.textContent = available ? source : '等待能源数据';
+    item.element.classList.toggle('is-unavailable', !available);
+    item.card.classList.toggle('is-unavailable', !available);
+  }
+
+  function createEnergyItem(model, definition) {
+    const object = model.getObjectByName(definition.objectName);
+    if (!object) return null;
+
+    model.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(object);
+    if (bounds.isEmpty()) return null;
+
+    const center = bounds.getCenter(new THREE.Vector3());
+    const world = new THREE.Vector3(center.x, bounds.max.y + 0.02, center.z);
+    const localPosition = object.worldToLocal(world.clone());
+
+    const element = document.createElement('div');
+    element.className = `twin-sensor twin-energy ${definition.className}`;
+    element.dataset.measurement = 'energy';
+    element.dataset.category = definition.key;
+
+    const marker = document.createElement('button');
+    marker.type = 'button';
+    marker.className = 'twin-sensor-marker';
+    marker.title = definition.label;
+    marker.setAttribute('aria-label', `查看${definition.label}`);
+    marker.setAttribute('aria-expanded', 'false');
+
+    const card = document.createElement('div');
+    card.className = 'twin-sensor-card';
+    card.dataset.energy = definition.key;
+    card.dataset.category = definition.key;
+    card.hidden = true;
+
+    const title = document.createElement('div');
+    title.className = 'twin-sensor-title';
+    title.textContent = definition.label;
+
+    const values = document.createElement('div');
+    values.className = 'twin-sensor-values';
+
+    const meta = document.createElement('small');
+    meta.className = 'twin-sensor-meta';
+
+    card.append(title, values, meta);
+    element.append(marker, card);
+    layer.append(element);
+
+    const item = {
+      energy: true,
+      energyKey: definition.key,
+      config: {
+        id: `energy:${definition.key}`,
+        label: definition.label,
+        measurements: ['energy'],
+        points: [],
+        confirmed: true,
+      },
+      object,
+      localPosition,
+      element,
+      marker,
+      card,
+      values,
+      meta,
+      dragX: 0,
+      dragY: 0,
+    };
+
+    marker.addEventListener('click', event => {
+      event.stopPropagation();
+
+      if (modeInput.value === 'floating') {
+        if (card.parentElement === overview) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        else card.style.zIndex = ++cardStack;
+        return;
+      }
+
+      if (activePointId === item.config.id) {
+        activePointId = null;
+        markerClosed = true;
+      } else {
+        activePointId = item.config.id;
+        markerClosed = false;
+      }
+      modeInput.value = 'selected';
+    });
+
+    return item;
+  }
+
+  function createEnergyItems(model) {
+    return [
+      { key: 'battery', objectName: 'Battery_01', label: '蓄电池', className: 'twin-energy-battery' },
+      { key: 'pv', objectName: 'Solar_Panel_01', label: '光伏板', className: 'twin-energy-pv' },
+      { key: 'bike', objectName: 'Generator_Bike_01', label: '动感单车', className: 'twin-energy-bike' },
+    ].map(definition => createEnergyItem(model, definition)).filter(Boolean);
+  }
+
+  function pointCategory(config) {
+    const objectName = config.objectName || '';
+    const group = config.group || '';
+    if (objectName === 'Air_Conditioner_01' || group === 'ac_outlet' || group === 'ac_return') {
+      return 'ac';
+    }
+    if (objectName === 'Server_01' || group.startsWith('server_')) {
+      return 'server';
+    }
+    if (objectName === 'Glass_Wall_Left'
+      || objectName === 'Glass_Wall_Right'
+      || objectName === 'Roof_glass') {
+      return 'glass';
+    }
+    return 'room';
+  }
+
   function updateReadings() {
     const mapping = sensorMap(window.twinTelemetry?.data);
     const signature = JSON.stringify(mapping);
@@ -403,6 +570,11 @@ export function createSensorOverlay({ host, camera }) {
     for (const item of items) {
       if (item.server) {
         updateServerStatus(item, alarms);
+        continue;
+      }
+
+      if (item.energy) {
+        updateEnergyItem(item);
         continue;
       }
 
@@ -472,9 +644,11 @@ export function createSensorOverlay({ host, camera }) {
       }
       object.worldToLocal(localPosition);
 
+      const category = pointCategory(config);
       const element = document.createElement('div');
       element.className = 'twin-sensor';
       element.dataset.measurement = config.measurement;
+      element.dataset.category = category;
 
       const marker = document.createElement('button');
       marker.type = 'button';
@@ -485,6 +659,7 @@ export function createSensorOverlay({ host, camera }) {
 
       const card = document.createElement('div');
       card.className = 'twin-sensor-card';
+      card.dataset.category = category;
       card.hidden = true;
 
       const title = document.createElement('div');
@@ -579,6 +754,11 @@ export function createSensorOverlay({ host, camera }) {
     if (serverItem) {
       items.push(serverItem);
       makeDraggable(serverItem);
+    }
+
+    for (const item of createEnergyItems(model)) {
+      items.push(item);
+      makeDraggable(item);
     }
 
     updateReadings();
@@ -778,10 +958,9 @@ export function createSensorOverlay({ host, camera }) {
       }
 
       // 点击玻璃/墙面的子网格时，也要匹配绑定在父组或房间对象上的测点。
-      const selected = activePointId
-        ? activePointId === item.config.id
-        : belongsTo(item.object, selectedObject) ||
-          belongsTo(selectedObject, item.object);
+      // 只有点击测点圆点才显示对应卡片；点击玻璃房/服务器/空调等模型对象
+      // 只保留对象高亮，不再展开该类全部测点。
+      const selected = Boolean(activePointId) && activePointId === item.config.id;
 
       const showCard =
         floating || (inView && (mode === 'all' ||

@@ -26,6 +26,7 @@ from sensor_platform.action_logger import DatabaseActionLogger
 from sensor_platform.control_manager import ControlManager
 from sensor_platform.data_storage import MEASUREMENT_FILES
 from sensor_platform.device_registry import DeviceRegistry
+from sensor_platform.energy_simulator import simulated_energy
 from sensor_platform.platform_storage import PlatformStorage
 from sensor_platform.modbus_client import ModbusClient
 from sensor_platform.platform_config import ROOT, load_settings, positive, utcnow
@@ -92,6 +93,54 @@ class Runtime:
             self.active_parameters,config_hash=self.config_hash,device_hash=self.device_hash,
         )
 
+    def energy_telemetry(self, readings=None):
+        now=utcnow()
+        readings=list(self.readings if readings is None else readings)
+
+        def point_value(sensor_id,measurement):
+            for r in readings:
+                p=r.point
+                if p.sensor_id==sensor_id and p.measurement==measurement and r.quality=="ok" and r.value is not None:
+                    return r.value
+            return None
+
+        lab_temperature=point_value("DEV_19","temperature")
+        lab_humidity=point_value("DEV_19","humidity")
+        co2=point_value("DEV_28","co2") or point_value("DEV_29","co2")
+        light=point_value("DEV_30","illuminance")
+        pv_power=point_value("DEV_27","power")
+        ac_power=point_value("DEV_09","power")
+
+        if self.environment is not None:
+            energy=simulated_energy(now,self.environment)
+            snapshot=self.environment.snapshot()
+            energy["lab"]["temperature_c"]=lab_temperature if lab_temperature is not None else snapshot.get("outdoor_temperature")
+            energy["lab"]["humidity_pct"]=lab_humidity if lab_humidity is not None else snapshot.get("humidity")
+            if co2 is not None: energy["lab"]["co2_ppm"]=co2
+            if light is not None: energy["lab"]["illuminance_lux"]=light
+            if pv_power is not None: energy["pv"]["power_w"]=pv_power
+            if ac_power is not None: energy["loads"]["ac_power_w"]=ac_power
+            return energy
+
+        energy={
+            "timestamp":now.isoformat(),"quality":"not_connected",
+            "lab":{"temperature_c":lab_temperature,"humidity_pct":lab_humidity,
+                   "co2_ppm":co2,"illuminance_lux":light},
+            "pv":{"power_w":pv_power,"energy_today_kwh":None,"status":"online" if pv_power is not None else "unknown"},
+            "bike":{"power_w":None,"energy_today_kwh":None,"status":"unknown"},
+            "battery":{"soc_pct":None,"power_w":None,"status":"unknown"},
+            "loads":{"ac_power_w":ac_power,"other_it_power_w":None},
+            "devices":[
+                {"key":"pv","label":"光伏板","status":"online" if pv_power is not None else "unknown"},
+                {"key":"battery","label":"蓄电池","status":"unknown"},
+                {"key":"bike","label":"动感单车","status":"unknown"},
+                {"key":"inverter","label":"能量转换","status":"unknown"},
+            ],
+        }
+        if any(v is not None for v in (lab_temperature,lab_humidity,co2,light,pv_power,ac_power)):
+            energy["quality"]="partial"
+        return energy
+
     def observation(self):
         with self.state_lock:
             readings=list(self.readings)
@@ -138,7 +187,8 @@ class Runtime:
                 timestamp=utcnow()
                 readings,failed=poll_once(client,plan)
                 telemetry=self.server_telemetry()
-                with self.data_lock: self.storage.append_cycle(timestamp,readings,telemetry)
+                energy=self.energy_telemetry(readings)
+                with self.data_lock: self.storage.append_cycle(timestamp,readings,telemetry,energy)
                 with self.state_lock:
                     self.readings=readings
                     self.history.append(self.observation())
@@ -174,6 +224,7 @@ class Runtime:
     def status(self):
         obs=self.observation()
         server_telemetry=self.server_telemetry()
+        energy=self.energy_telemetry()
         with self.state_lock:
             points=[{"sensor_id":r.point.sensor_id,"measurement":r.point.measurement,"column":r.point.column,"location":r.point.location,"unit":r.point.unit,"value":r.value,"quality":r.quality if (utcnow()-r.read_at).total_seconds()<=self.cfg["safety"]["stale_seconds"] else "stale","read_at":r.read_at.isoformat(),"slave_id":r.point.slave_id} for r in self.readings]
             if self.registry:
@@ -188,7 +239,7 @@ class Runtime:
                     "policy_id":segment.get("policy_id") or self.active_policy_id,
                     "policy_version":segment.get("policy_version") or self.active_policy_version,
                     "deployment_started_at":segment.get("started_at"),
-                    "server_telemetry":server_telemetry,"thermal_alarms":thermal_alarms,
+                    "server_telemetry":server_telemetry,"energy":energy,"thermal_alarms":thermal_alarms,
                     "control":{"policy":self.policies.selected,"version":self.policies.version,"parameters":self.policies.parameters,"automatic":self.control.automatic,"manual_override":self.control.manual_override,"action":asdict(self.control.current) if self.control.current else None,"uncertain":self.control.uncertain,"last_record":self.control.last_record},
                     "intervals":{"sampling_interval":self.cfg["sampling_interval"],"web_poll_interval":self.cfg["web_poll_interval"],
                                  "control_interval":self.cfg["control_interval"]},

@@ -76,6 +76,38 @@
     overflow-wrap: anywhere;
 }
 
+.twin-color-legend {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px 10px;
+    margin: 9px 0 3px;
+    color: var(--muted);
+    font-size: 10px;
+}
+
+.twin-color-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+
+.twin-color-legend i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+    background: #18c4d8;
+}
+
+.twin-color-legend .is-server { background: #5aa9ff; }
+.twin-color-legend .is-ac { background: #6ae5c1; }
+.twin-color-legend .is-glass { background: #b18cff; }
+.twin-color-legend .is-pv { background: #f5c85f; }
+.twin-color-legend .is-battery { background: #9ae66e; }
+.twin-color-legend .is-bike { background: #ff9d6e; }
+.twin-color-legend .is-room { background: #18c4d8; }
+
 .twin-status {
     margin: 0;
     padding: 12px 20px;
@@ -178,6 +210,62 @@
     background: #61dda2;
     box-shadow: 0 0 6px #61dda288;
 }
+
+.twin-energy-battery .twin-sensor-marker {
+    background: #6ae5c1;
+    box-shadow: 0 0 7px #6ae5c188;
+}
+
+.twin-energy-pv .twin-sensor-marker {
+    background: #f5c85f;
+    box-shadow: 0 0 7px #f5c85f88;
+}
+
+.twin-energy-bike .twin-sensor-marker {
+    background: #ff9d6e;
+    box-shadow: 0 0 7px #ff9d6e88;
+}
+
+.twin-sensor-card[data-energy="battery"] { border-color: #6ae5c1; }
+.twin-sensor-card[data-energy="pv"] { border-color: #f5c85f; }
+.twin-sensor-card[data-energy="bike"] { border-color: #ff9d6e; }
+
+/* 测点分类颜色：服务器、空调、玻璃房壁、光伏、电池、单车、房间/其他 */
+.twin-sensor[data-category="server"] .twin-sensor-marker {
+    background: #5aa9ff;
+    box-shadow: 0 0 7px #5aa9ff88;
+}
+.twin-sensor[data-category="ac"] .twin-sensor-marker {
+    background: #6ae5c1;
+    box-shadow: 0 0 7px #6ae5c188;
+}
+.twin-sensor[data-category="glass"] .twin-sensor-marker {
+    background: #b18cff;
+    box-shadow: 0 0 7px #b18cff88;
+}
+.twin-sensor[data-category="pv"] .twin-sensor-marker {
+    background: #f5c85f;
+    box-shadow: 0 0 7px #f5c85f88;
+}
+.twin-sensor[data-category="battery"] .twin-sensor-marker {
+    background: #9ae66e;
+    box-shadow: 0 0 7px #9ae66e88;
+}
+.twin-sensor[data-category="bike"] .twin-sensor-marker {
+    background: #ff9d6e;
+    box-shadow: 0 0 7px #ff9d6e88;
+}
+.twin-sensor[data-category="room"] .twin-sensor-marker {
+    background: #18c4d8;
+    box-shadow: 0 0 7px #18c4d888;
+}
+
+.twin-sensor-card[data-category="server"] { border-color: #5aa9ff; }
+.twin-sensor-card[data-category="ac"] { border-color: #6ae5c1; }
+.twin-sensor-card[data-category="glass"] { border-color: #b18cff; }
+.twin-sensor-card[data-category="pv"] { border-color: #f5c85f; }
+.twin-sensor-card[data-category="battery"] { border-color: #9ae66e; }
+.twin-sensor-card[data-category="bike"] { border-color: #ff9d6e; }
 /*
 .twin-sensor[data-measurement="velocity"] .twin-sensor-marker {
     background: #61dda2;
