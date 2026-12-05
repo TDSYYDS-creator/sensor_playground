@@ -5,6 +5,7 @@ const path = require('node:path');
 const {promisify} = require('node:util');
 const scrypt = promisify(crypto.scrypt);
 const OPTIONS = {N:16384,r:8,p:1,maxmem:64*1024*1024};
+const ADMIN_PASSWORD = 'admin';
 
 class AuthError extends Error {
   constructor(message,status=400) {super(message);this.status=status;}
@@ -40,7 +41,7 @@ class UserStore {
     this.auditFile=path.join(path.dirname(filename),'auth_events.jsonl');
     this.users=new Map();this.queue=Promise.resolve();this.auditQueue=Promise.resolve();
   }
-  async initialize(seeds,initialAdminPassword) {
+  async initialize(seeds) {
     let records=[];
     try {
       const database=JSON.parse(await fs.readFile(this.filename,'utf8'));
@@ -60,17 +61,21 @@ class UserStore {
       store.users.set(normalizeUsername(username),{username,role,password:await hashPassword(password),credential_version:1,created_at:now,updated_at:now,initial_password:true});
       created.push(username);
     }
-    if(!this.users.has('admin')) {
-      if(typeof initialAdminPassword!=='string'||initialAdminPassword.length<16)throw new Error('First admin password must contain at least 16 characters');
-      await create(this,'admin',initialAdminPassword,'admin');
-    }
-    if(this.users.get('admin').role!=='admin')throw new Error('Admin account role is invalid');
+    await create(this,'admin',ADMIN_PASSWORD,'admin');
+    const admin=this.users.get('admin');
+    if(admin.role!=='admin')throw new Error('Admin account role is invalid');
     for(const seed of seeds) {
       if(!normalizeUsername(seed.username)||normalizeUsername(seed.username)==='admin'||!/^[A-Z]{2,4}$/.test(seed.initials))throw new Error('Invalid member seed');
       await create(this,seed.username,seed.initials+seed.initials,'operator');
     }
     this.dummy=await hashPassword(crypto.randomBytes(24).toString('hex'));
-    if(created.length){await this.persist(this.users);await this.audit('accounts_initialized','system','',{created});}
+    if(!created.includes('admin')&&!(await verifyPassword(ADMIN_PASSWORD,admin.password))){
+      await this.replacePassword('admin',ADMIN_PASSWORD,admin.credential_version);
+      await this.audit('password_reset','system','admin');
+    } else if(created.length){
+      await this.persist(this.users);
+    }
+    if(created.length)await this.audit('accounts_initialized','system','',{created});
     return created;
   }
   async persist(users) {
@@ -112,13 +117,14 @@ class UserStore {
     if(newPassword!==confirmPassword)throw new AuthError('两次输入的新密码不一致');
     const record=await this.authenticate(username,currentPassword);
     if(!record)throw new AuthError('用户名或当前密码错误',401);
+    if(record.role==='admin')throw new AuthError('管理员密码固定，无法通过网页修改',403);
     if(currentPassword===newPassword)throw new AuthError('新密码应与当前密码不同');
     return this.replacePassword(record.username,newPassword,record.credential_version);
   }
   async resetMember(username) {
     const record=this.users.get(normalizeUsername(username));
     if(!record)throw new AuthError('账号不存在',404);
-    if(record.role==='admin')throw new AuthError('管理员账号请使用修改密码功能');
+    if(record.role==='admin')throw new AuthError('管理员密码固定，无法重置');
     const password=crypto.randomBytes(12).toString('base64url');
     const updated=await this.replacePassword(record.username,password);
     return {user:publicUser(updated),temporary_password:password};

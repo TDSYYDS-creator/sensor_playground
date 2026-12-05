@@ -1,0 +1,137 @@
+{
+  "sensor_mode": "hardware",
+  "ac_mode": "cx_ir001",
+  "hardware": {
+    "enabled": false,
+    "protocol_confirmed": false,
+    "operator_authorized": false,
+    "timers_disabled_confirmed": false
+  },
+  "sensors": {
+    "host": "127.0.0.1",
+    "port": 1502,
+    "profile": "site",
+    "serial_port": "COM6",
+    "baudrate": 9600,
+    "bytesize": 8,
+    "parity": "N",
+    "stopbits": 1,
+    "timeout": 1,
+    "retries": 0,
+    "bus_gap_seconds": 0.25
+  },
+  "power_meters": {
+    "serial_port": "COM7",
+    "baudrate": 9600,
+    "bytesize": 8,
+    "parity": "E",
+    "stopbits": 1,
+    "timeout": 1,
+    "retries": 0,
+    "bus_gap_seconds": 0.25
+  },
+  "actions": {
+    "temperatures": [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
+    "fans": ["1", "2", "3", "4", "5", "strong", "auto", "quiet"],
+    "theoretical_min": 16,
+    "theoretical_max": 30
+  },
+  "sampling_interval": 5,
+  "web_poll_interval": 2,
+  "control_interval": 300,
+  "simulation": {
+    "seed": 42,
+    "tick": 0.2,
+    "speed": 1,
+    "outdoor_temperature": 33,
+    "initial_temperature": 28,
+    "server_powers": [
+      1800,
+      1800,
+      1800
+    ],
+    "cooling_capacity": 10000,
+    "air_capacity": 180000,
+    "wall_capacity": 2400000
+  },
+  "safety": {
+    "min_temperature": 16,
+    "max_temperature": 30,
+    "min_action_interval": 3,
+    "min_on_off_interval": 120,
+    "high_temperature": 35,
+    "stale_seconds": 20,
+    "policy_timeout": 2,
+    "fallback": {
+      "T_set": 20,
+      "fan_level": "High",
+      "ac_on": true,
+      "ac_mode": "cool"
+    }
+  },
+  "alarms": {
+    "server": {
+      "inlet": {
+        "warning": 27,
+        "critical": 32
+      },
+      "outlet": {
+        "warning": 40,
+        "critical": 45,
+        "delta_warning": 15,
+        "delta_critical": 20
+      },
+      "cpu": {
+        "warning": 85,
+        "critical": 95
+      },
+      "gpu": {
+        "warning": 80,
+        "critical": 85
+      }
+    }
+  },
+  "api": {
+    "host": "127.0.0.1",
+    "port": 8766
+  },
+  "server_receiver": {
+    "bind": "192.168.50.2",
+    "port": 8765,
+    "allowed_source": "192.168.50.1"
+  },
+  "web": {
+    "host": "0.0.0.0",
+    "port": 3000,
+    "trusted_proxy_origins": [
+      "https://sslvpn.xjtu.edu.cn"
+    ],
+    "trusted_proxy_script_hashes": [
+      "sha256-ST6uhpLPP87h1pkff2TPiGcvYnaD/s4ZGtaoSd9ZbLA=",
+      "sha256-ve3j5a5jrDysR2ip1jU6MqbvvdyO1pBwsyNdM3dOqvc="
+    ]
+  },
+  "cx_ir001": {
+    "enabled": false,
+    "port": "COM6",
+    "baudrate": 9600,
+    "address": 1,
+    "timeout": 1,
+    "bus_gap_seconds": 0.25,
+    "fan_levels": {
+        "Low": "1",
+        "Medium": "3",
+        "High": "5"
+      }
+  },
+  "fan_speed": {
+    "enabled": false,
+    "address": 8,
+    "register": 0,
+    "interval": 5,
+    "protocol_confirmed": true,
+    "scale": 0.1,
+    "model": "RS-FS-N01-9TH",
+    "manual_version": "V3.6"
+  }
+}

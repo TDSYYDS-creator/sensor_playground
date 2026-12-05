@@ -145,8 +145,8 @@ const server=http.createServer(async(req,res)=>{
 server.requestTimeout=20000;
 async function main(){
   const seeds=JSON.parse(fs.readFileSync(path.join(__dirname,'users_seed.json'),'utf8'));
-  const created=await users.initialize(seeds,process.env.PLAYGROUND_WEB_PASSWORD);
-  if(created.length)console.log(`Initialized ${created.length} accounts; existing passwords retained.`);
+  const created=await users.initialize(seeds);
+  if(created.length)console.log(`Initialized ${created.length} accounts.`);
   server.listen(cfg.web.port,cfg.web.host,()=>console.log(`Dashboard: http://${cfg.web.host}:${cfg.web.port}`));
 }
 process.on('SIGTERM',()=>server.close(()=>process.exit(0)));

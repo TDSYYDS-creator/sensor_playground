@@ -45,6 +45,9 @@ export function createSensorOverlay({ host, camera }) {
     if (!point) {
       return { ...spec, value: null, message: '没有对应测点' };
     }
+    if (point.fallback && Number.isFinite(point.value)) {
+      return { ...spec, value: point.value, message: '模拟补位', fallback: true };
+    }
 
     if (point.quality !== 'ok') {
       const labels = {channel_pending:'通道待绑定',protocol_pending:'协议待补充',not_installed:'安装待确认',waiting:'等待采样',disabled:'已停用',sensor_fault:'探头断线或故障',stale:'采样已过期'};
@@ -421,26 +424,27 @@ export function createSensorOverlay({ host, camera }) {
       const power = battery.power_w == null ? null : Number(battery.power_w);
       const state = power == null ? '未接入'
         : power > 5 ? '充电' : power < -5 ? '放电' : '待机';
-      lines.push(energyLine('电量', energyNumber(battery.soc_pct, 1), '%'));
-      lines.push(energyLine(state, power == null ? null : `${power > 0 ? '+' : ''}${energyNumber(power, 0)}`, 'W'));
+      lines.push(energyLine(energy.sources?.['battery.soc_pct'] === 'simulated' ? '电量（模拟）' : '电量', energyNumber(battery.soc_pct, 1), '%'));
+      lines.push(energyLine(energy.sources?.['battery.power_w'] === 'simulated' ? `${state}（模拟）` : state,
+        power == null ? null : `${power > 0 ? '+' : ''}${energyNumber(power, 0)}`, 'W'));
       available = battery.soc_pct != null || battery.power_w != null;
     } else if (item.energyKey === 'pv') {
       const pv = energy.pv || {};
-      lines.push(energyLine('光照', energyNumber(energy.lab?.illuminance_lux, 0), 'lx'));
-      lines.push(energyLine('发电', energyNumber(pv.power_w, 0), 'W'));
+      lines.push(energyLine(energy.sources?.['lab.illuminance_lux'] === 'simulated' ? '光照（模拟）' : '光照', energyNumber(energy.lab?.illuminance_lux, 0), 'lx'));
+      lines.push(energyLine(energy.sources?.['pv.power_w'] === 'simulated' ? '发电（模拟）' : '发电', energyNumber(pv.power_w, 0), 'W'));
       available = pv.power_w != null || energy.lab?.illuminance_lux != null;
     } else {
       const bike = energy.bike || {};
       const power = bike.power_w == null ? null : Number(bike.power_w);
       const moving = power == null ? '未接入' : power > 0 ? '有人在运动' : '无人运动';
-      lines.push(energyLine('功率', energyNumber(power, 0), 'W'));
+      lines.push(energyLine(energy.sources?.['bike.power_w'] === 'simulated' ? '功率（模拟）' : '功率', energyNumber(power, 0), 'W'));
       lines.push(energyLine('状态', moving, ''));
       available = power != null;
     }
 
     item.values.replaceChildren(...lines);
     const source = energy?.quality === 'simulated' || data?.sensor_mode === 'simulation'
-      ? '模拟数据' : '实测数据';
+      ? '模拟数据' : energy?.quality === 'mixed' ? '按项标注来源' : '实测数据';
     item.meta.textContent = available ? source : '等待能源数据';
     item.element.classList.toggle('is-unavailable', !available);
     item.card.classList.toggle('is-unavailable', !available);
@@ -594,7 +598,7 @@ export function createSensorOverlay({ host, camera }) {
         line.append(
           reading.value == null
             ? `— ${reading.unit}`
-            : `${reading.value.toFixed(2)} ${reading.unit}`
+            : `${reading.value.toFixed(2)} ${reading.unit}${reading.fallback ? ' · 模拟' : ''}`
         );
         if (reading.value == null && reading.message) {
           line.title = reading.message;
@@ -602,7 +606,8 @@ export function createSensorOverlay({ host, camera }) {
         return line;
       }));
 
-      const source = window.twinTelemetry?.data?.sensor_mode === 'simulation' ? '模拟数据' : '实测数据';
+      const source = window.twinTelemetry?.data?.sensor_mode === 'simulation' ? '模拟数据'
+        : readings.some(r => r.fallback) ? '含模拟补位' : '实测数据';
       const messages = [...new Set(readings.map(r => r.message).filter(Boolean))];
       item.meta.textContent = `${source} · ${messages.join(' / ')}${item.config.confirmed ? '' : ' · 位置待确认'}`;
 

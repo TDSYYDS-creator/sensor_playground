@@ -6,10 +6,20 @@ from pathlib import Path
 from sensor_platform.config import Measurement, active_measurements
 
 REGISTRY_PATH = Path(__file__).resolve().parents[1] / "configs" / "devices.json"
+# 寄存器地址  测量名，寄存器地址，数据类型，单位
 PROTOCOLS = {
-    "rs_ws_v3": [("humidity", 0, "UInt16", "%RH"), ("temperature", 1, "Int16", "°C")],
-    "rs_fs_v3_6": [("velocity", 0, "UInt16", "m/s")],
-    "zs_pt100": [("temperature", None, "SignMagnitude16", "°C")],
+    "rs_ws_v3": [("humidity", 0, "UInt16", "%RH"), ("temperature", 1, "Int16", "°C")],  # 温湿度(建大仁科)
+    "rs_fs_v3_6": [("velocity", 0, "UInt16", "m/s")],  # 风速(建大仁科)
+    "zs_pt100": [("temperature", None, "SignMagnitude16", "°C")],  # 所有PT100
+    "tastek_co2_v1_6": [("co2", 0x0005, "UInt16", "ppm")],   # CO2浓度
+    "door_open_close": [("door", 0x0000, "UInt16", "0关/1开")],    # 门磁开关
+    "site_power_meter": [                   # 功率计
+        ("voltage", 0x00, "Float32", "V"),
+        ("current", 0x02, "Float32", "A"),
+        ("power", 0x04, "Float32", "W"),
+        ("power_factor", 0x06, "Float32", ""),
+        ("frequency", 0x0E, "Float32", "Hz"),
+    ],
 }
 
 
@@ -72,11 +82,17 @@ class DeviceRegistry:
                 if protocol == "zs_pt100" and channel is not None:
                     register = channel - 1
                 reason = ("protocol_pending" if not protocol else "channel_pending" if channel is None else "disabled" if not device["enabled"] else "ready")
+                power_meter = protocol == "site_power_meter"
                 rows.append({"id": f"{entry['id']}:{measurement}", "sensor_id": entry["id"],
                              "sensor_name": entry["name"], "location": entry["name"],
                              "measurement": measurement, "unit": unit, "slave_id": device["address"],
                              "channel": channel, "column": entry["id"] if channel in (None, 1) else f"{entry['id']}_CH{channel}",
-                             "register_address": register, "function_code": 4 if protocol == "zs_pt100" else 3 if protocol else None,
+                             "register_address": register,
+                             "function_code": 4 if power_meter or protocol in ("zs_pt100", "door_open_close") else 3 if protocol else None,
+                             "register_count": 2 if power_meter else 1,
+                             "scale_factor": -1.0 if protocol == "door_open_close" else 1.0 if power_meter or protocol == "tastek_co2_v1_6" else 0.1,
+                             "offset": 1.0 if protocol == "door_open_close" else 0.0,
+                             "bus": device.get("bus", "sensors"),
                              "data_type": data_type, "protocol": protocol, "binding_status": reason,
                              "installed": entry.get("installed", device["installed"]),
                              "role": entry.get("role", ""), "twin": entry.get("twin"),
@@ -88,12 +104,16 @@ class DeviceRegistry:
         for row in self.describe():
             if row["binding_status"] != "ready" or (mode == "hardware" and not row["installed"]):
                 continue
+            if mode == "simulation" and (row["bus"] == "power_meters" or row["protocol"] == "tastek_co2_v1_6"):
+                continue
             points.append(Measurement(
                 sensor_id=row["sensor_id"], sensor_name=row["sensor_name"],
                 sensor_type="pt100" if row["protocol"] == "zs_pt100" else row["protocol"],
                 location=row["location"], slave_id=row["slave_id"], channel=row["channel"],
                 measurement=row["measurement"], register_address=row["register_address"], unit=row["unit"],
-                function_code=row["function_code"], data_type=row["data_type"], scale_factor=0.1,
+                function_code=row["function_code"], register_count=row["register_count"],
+                offset=row["offset"],
+                data_type=row["data_type"], scale_factor=row["scale_factor"], bus=row["bus"],
                 role=row["role"], invalid_raw_values=(0xFFFF,) if row["protocol"] == "zs_pt100" else (),
             ))
         return active_measurements(points)

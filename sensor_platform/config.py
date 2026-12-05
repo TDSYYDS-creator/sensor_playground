@@ -32,6 +32,11 @@ simulation_noise_std = {
     "humidity": 0.30,
     "velocity": 0.05,
     "power": 25.0,
+    "voltage": 0.0,
+    "current": 0.0,
+    "power_factor": 0.0,
+    "frequency": 0.0,
+    "co2": 0.0,
     "door": 0.0,
 }
 
@@ -68,6 +73,7 @@ class Measurement:
     noise_std: float | None = None
     role: str = ""
     invalid_raw_values: tuple[int, ...] = ()
+    bus: str = "sensors"
 
     @property
     def column(self):

@@ -1,6 +1,8 @@
 """封装串行发出的 Modbus 读请求，不处理物理量或 CSV。"""
 
+from contextlib import contextmanager
 import logging
+import threading
 import time
 
 from pymodbus.client import ModbusSerialClient, ModbusTcpClient
@@ -19,8 +21,8 @@ class ReadError(Exception):
 
 
 class ModbusClient:
-    def __init__(self, settings=None):
-        serial = settings.get("sensors", {}) if settings else {}
+    def __init__(self, settings=None, bus="sensors"):
+        serial = settings.get(bus, {}) if settings else {}
         options = {"timeout": config.timeout, "retries": config.retries}
         mode = config.communication_mode
         if settings is not None:
@@ -32,7 +34,8 @@ class ModbusClient:
             self.client = ModbusTcpClient(address["host"], port=address["port"], **options)
         elif mode == "RTU":
             from sensor_platform.platform_config import hardware_gate, load_settings
-            hardware_gate(settings or load_settings())
+            if not settings or settings.get("ac_mode") not in ("disabled", "cx_ir001"):
+                hardware_gate(settings or load_settings())
             options.update(timeout=serial.get("timeout",config.timeout), retries=serial.get("retries",config.retries))
             self.client = ModbusSerialClient(
                 serial.get("serial_port",config.serial_port),
@@ -50,23 +53,47 @@ class ModbusClient:
         }
         self.gap = serial.get("bus_gap_seconds",0.25) if mode == "RTU" else 0
         self.last_finished = 0
+        self.lock = threading.RLock()
 
     def close(self):
-        self.client.close()
+        with self.lock:
+            self.client.close()
+
+    @contextmanager
+    def transaction(self):
+        with self.lock:
+            if self.gap:
+                time.sleep(max(0,self.gap-(time.monotonic()-self.last_finished)))
+            try:
+                yield
+            finally:
+                self.last_finished = time.monotonic()
 
     def read_registers(self, slave_id, function_code, address, count):
-        if self.gap:
-            time.sleep(max(0,self.gap-(time.monotonic()-self.last_finished)))
-        try:
-            return self._read_registers(slave_id, function_code, address, count)
-        except ReadError as exc:
-            logger.warning(
-                "从站=%d FC=0x%02X 地址=0x%04X 数量=%d 质量=%s %s",
-                slave_id, function_code, address, count, exc.quality, exc,
-            )
-            raise
-        finally:
-            self.last_finished = time.monotonic()
+        with self.transaction():
+            try:
+                return self._read_registers(slave_id, function_code, address, count)
+            except ReadError as exc:
+                logger.warning(
+                    "从站=%d FC=0x%02X 地址=0x%04X 数量=%d 质量=%s %s",
+                    slave_id, function_code, address, count, exc.quality, exc,
+                )
+                raise
+
+    @contextmanager
+    def borrow_serial(self, timeout):
+        with self.transaction():
+            if not self.client.connected and not self.client.connect():
+                raise OSError("无法连接共用串口")
+            serial = self.client.socket
+            read_timeout, write_timeout = serial.timeout, serial.write_timeout
+            try:
+                serial.timeout = serial.write_timeout = timeout
+                yield serial
+                serial.timeout, serial.write_timeout = read_timeout, write_timeout
+            except (OSError, ValueError, RuntimeError):
+                self.close()
+                raise
 
     def _read_registers(self, slave_id, function_code, address, count):
         try:

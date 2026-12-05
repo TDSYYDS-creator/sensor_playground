@@ -8,12 +8,11 @@ class SafetyManager:
         self.last_sent = None
         self.last_switch = None
         self.last_action = None
-        self.fallback = Action.parse(cfg["fallback"])
+        self.fallback = self.validate(cfg["fallback"])
         self.validate(self.fallback)
 
     def validate(self, action):
-        action = Action.parse(action)
-        self.mapping.resolve(action)
+        action = self.mapping.validate(action)
         if not self.cfg["min_temperature"] <= action.T_set <= self.cfg["max_temperature"]:
             raise ValueError("Temperature outside safety limits")
         return action

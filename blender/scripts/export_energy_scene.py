@@ -76,7 +76,8 @@ def anchor_locations(objects):
     for key, fraction in (("left", .25), ("right", .75)):
         points[f"server_inlet_{key}"] = (mix(front_min.x, front_max.x, fraction),
                                          front_min.y - .04, (front_min.z + front_max.z) * .5)
-    for key, fraction in (("left", .1), ("left_mid", .37), ("right_mid", .63), ("right", .9)):
+    # Outlet labels are read from the rear, facing the exhaust.
+    for key, fraction in (("left", .9), ("left_mid", .63), ("right_mid", .37), ("right", .1)):
         points[f"server_outlet_{key}"] = (mix(rear_min.x, rear_max.x, fraction),
                                           rear_max.y + .04, (rear_min.z + rear_max.z) * .5)
 

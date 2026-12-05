@@ -1,7 +1,15 @@
+import os
+import tempfile
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import Mock, patch
+from sensor_platform.ac_control.cx_ir001 import crc16
 from sensor_platform.ac_control.web_control import WebACControl
+from sensor_platform.action_mapping import Action, ActionSpace
+from sensor_platform.modbus_client import ModbusClient
+from sensor_platform.platform_config import load_settings, validate_settings
 from sensor_platform.platform_service import Runtime
+from sensor_platform.rs485_bus import CollectorBusDevice
 
 
 class Tests(unittest.TestCase):
@@ -52,11 +60,106 @@ class Tests(unittest.TestCase):
 
     def test_runtime_routes_and_automatic_rejected(self):
         runtime=Runtime.__new__(Runtime);runtime.cx=self.cx;runtime.control=Mock()
+        runtime.policies=Mock(version="builtin-1", parameters={})
+        runtime._switch_segment=Mock()
         result=runtime.post('/ac/manual',{'command':'temp','value':21})
         self.assertTrue(result['communication_success'])
         with self.assertRaises(ValueError):runtime.post('/manual',{'action':{}})
         with self.assertRaises(ValueError):runtime.post('/control',{'policy':'RBC','automatic':True})
         runtime.control.select.assert_not_called()
+
+    def test_monitor_mode_rejects_all_air_conditioner_commands(self):
+        runtime=Runtime.__new__(Runtime);runtime.monitor_only=True;runtime.control=Mock();runtime.cx=Mock()
+        runtime.cx.cfg = {"enabled": False}
+        for path in ("/manual", "/ac/manual", "/control"):
+            with self.assertRaisesRegex(ValueError, "实测监测"):
+                runtime.post(path,{})
+        self.assertEqual(runtime.control.mock_calls,[])
+        self.assertEqual(runtime.cx.mock_calls,[])
+
+    def test_monitor_mode_routes_only_enabled_cx_manual_commands(self):
+        runtime = Runtime.__new__(Runtime)
+        runtime.monitor_only = True
+        runtime.control = Mock()
+        runtime.cx = self.cx
+        runtime.policies = Mock(version="builtin-1", parameters={})
+        runtime._switch_segment = Mock()
+        result = runtime.post("/ac/manual", {"command": "power", "value": "on"})
+        self.assertTrue(result["communication_success"])
+        self.device.set_power.assert_called_once_with(True)
+        for path in ("/manual", "/control"):
+            with self.assertRaisesRegex(ValueError, "实测监测"):
+                runtime.post(path, {})
+        self.assertEqual(runtime.control.mock_calls, [])
+
+    def test_monitor_configuration_reserves_shared_control_address(self):
+        settings = load_settings()
+        settings.update(sensor_mode="hardware", ac_mode="disabled")
+        settings["cx_ir001"].update(enabled=True, port=settings["sensors"]["serial_port"],
+                                     baudrate=settings["sensors"]["baudrate"], address=1)
+        validate_settings(settings)
+        settings["cx_ir001"]["address"] = 2
+        with self.assertRaisesRegex(ValueError, "installed control address"):
+            validate_settings(settings)
+        settings["cx_ir001"]["port"] = settings["power_meters"]["serial_port"]
+        with self.assertRaisesRegex(ValueError, "8E1 power meter port"):
+            validate_settings(settings)
+
+    def test_shared_cx_uses_collector_connection_and_restores_timeout(self):
+        settings = load_settings()
+        settings.update(sensor_mode="hardware", ac_mode="disabled")
+        serial = Mock(baudrate=9600, timeout=0.8, write_timeout=None)
+        reply = bytes.fromhex("01 03 02 00 01")
+        serial.read.side_effect = [reply[:3], reply[3:] + crc16(reply)]
+        with patch("sensor_platform.modbus_client.ModbusSerialClient") as connect:
+            serial_client = connect.return_value
+            serial_client.connected = True
+            serial_client.socket = serial
+            collector = ModbusClient(settings)
+            device = CollectorBusDevice(collector, address=1, timeout=0.5)
+            self.assertEqual(device.read_register(0x25), 1)
+            self.assertEqual(serial.write.call_args.args[0][:-2], bytes.fromhex("01 03 00 25 00 01"))
+            self.assertEqual((serial.timeout, serial.write_timeout), (0.8, None))
+            device.close()
+            serial_client.close.assert_not_called()
+
+    def test_live_cx_runs_strategy_without_legacy_firmware_and_manual_takes_over(self):
+        settings = load_settings()
+        settings.update(sensor_mode="hardware", ac_mode="cx_ir001")
+        del settings["ac"]
+        settings["safety"]["min_action_interval"] = 0
+        settings["cx_ir001"].update(enabled=True, port=settings["sensors"]["serial_port"],
+                                     baudrate=settings["sensors"]["baudrate"], address=1)
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {"PLAYGROUND_DB_PATH": str(Path(directory) / "test.db")}):
+                runtime = Runtime(validate_settings(settings))
+            try:
+                self.assertIs(type(runtime.mapping), ActionSpace)
+                self.assertIs(runtime.driver, runtime.cx)
+                runtime.cx.factory = self.factory
+                runtime.post("/control", {"policy": "RBC", "automatic": False})
+                self.factory.assert_not_called()
+                with self.assertRaisesRegex(ValueError, "学习通道"):
+                    runtime.post("/control", {"policy": "RBC", "automatic": True})
+                runtime.cx.cfg["fan_levels"] = {"Low": "1", "Medium": "3", "High": "5"}
+                runtime.post("/control", {"policy": "RBC", "automatic": True})
+                with patch.object(runtime.policies, "compute", return_value=Action(24)), patch(
+                    "sensor_platform.ac_control.web_control.time.sleep"
+                ):
+                    runtime.control.tick({"healthy": True, "air_temperature": 26}, [], 300)
+                self.assertTrue(runtime.control.last_record["communication_success"])
+                self.device.set_power.assert_called_once_with(True)
+                self.device.set_fan.assert_called_once_with("3")
+                self.device.set_temperature.assert_called_once_with(24)
+                result = runtime.post("/ac/manual", {"command": "temp", "value": 25})
+                self.assertTrue(result["communication_success"])
+                self.assertFalse(runtime.control.automatic)
+                self.assertTrue(runtime.control.manual_override)
+                self.factory.assert_called_once()
+            finally:
+                runtime.cx.close()
+                runtime.sensor_client.close()
+                runtime.storage.close()
 
 
 if __name__=='__main__':unittest.main()

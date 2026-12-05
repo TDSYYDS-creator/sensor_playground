@@ -36,15 +36,39 @@
       </form>
     </div>
     <div id="shell" hidden>
-
-      <aside>
+      <button
+        id="sidebarToggle"
+        class="sidebar-toggle"
+        type="button"
+        aria-controls="sidebar"
+        aria-expanded="true"
+        aria-label="收起侧边栏"
+      >☰</button>
+      
+      <aside id="sidebar">
+      <!-- <aside> -->
         <!-- <div class="brand"><b>◈</b> SENSOR<br><span>PLAYGROUND</span></div>
         <div class="tag">Experiments · 实验</div> -->
 
+        <!-- <div class="brand">
+          <b>◈</b> DC TwinLab<br> -->
+          <!-- MONITOR · CONTROL -->
+          <!-- <span>DIGITAL TWIN · CONTROL</span>   
+        </div> -->
+
         <div class="brand">
-          <b>◈</b> Data Center LAB<br>
-          <span>MONITOR · CONTROL</span>
+          <svg class="brand-icon" viewBox="0 0 48 44" aria-hidden="true">
+            <path class="brand-icon-back" d="M26 3 45 13v19L28 42" />
+            <path d="M20 3 37 13v18L20 41 3 31V13Z" />
+            <path d="m3 13 17 10 17-10M20 23v18" />
+          </svg>
+
+          <div class="brand-copy">
+            <strong class="brand-name">DC <em>TwinLab</em></strong>
+            <small class="brand-subtitle">DIGITAL TWIN &amp; CONTROL</small>
+          </div>
         </div>
+
         <br>
 
         <nav>
@@ -255,9 +279,15 @@
               </article>
 
               <article class="energy-card">
-                <div class="energy-card-head"><span>CO₂ 浓度</span><span class="energy-tag">环境</span></div>
+                <div class="energy-card-head"><span>室内 CO₂ 浓度</span><span class="energy-tag">环境</span></div>
                 <div class="energy-value"><strong id="energyCo2">—</strong><small>ppm</small></div>
-                <p class="energy-note">实验室空气质量</p>
+                <p class="energy-note">DEV_28 · 从站 28</p>
+              </article>
+
+              <article class="energy-card">
+                <div class="energy-card-head"><span>室外 CO₂ 浓度</span><span class="energy-tag">环境</span></div>
+                <div class="energy-value"><strong id="energyOutdoorCo2">—</strong><small>ppm</small></div>
+                <p class="energy-note">DEV_29 · 从站 29</p>
               </article>
 
               <article class="energy-card">
@@ -297,6 +327,16 @@
                 <p class="energy-note">不受控 IT 设备合计</p>
               </article>
 
+              <article id="energyServerMeter" class="energy-card energy-card-load" hidden>
+                <div class="energy-card-head"><span>服务器功率</span></div>
+                <div class="energy-value"><strong id="energyServerMeterPower">—</strong><small>W</small></div>
+              </article>
+
+              <article id="energyReserveMeter" class="energy-card energy-card-load" hidden>
+                <div class="energy-card-head"><span>备用服务器功率</span></div>
+                <div class="energy-value"><strong id="energyReserveMeterPower">—</strong><small>W</small></div>
+              </article>
+
               <article class="energy-card energy-card-wide">
                 <div class="energy-card-head"><span>设备状态</span><span class="energy-tag">能量系统</span></div>
                 <div id="energyDevices" class="energy-device-row"><span class="energy-note">等待数据</span></div>
@@ -323,8 +363,8 @@
             <p class="muted">数据来源以状态栏的“模拟数据 / 实测数据”为准。待绑定或缺少协议的测点不生成读数，三维位置待确认的标签仅作示意。</p>
           </div>
 
-          <div class="panel" hidden>
-            <h2>设备与通信状态</h2>
+          <details class="panel">
+            <summary>设备读数与通信状态</summary>
 
             <div class="table-wrap">
               <table>
@@ -341,7 +381,7 @@
                 <tbody id="deviceRows"></tbody>
               </table>
             </div>
-          </div>
+          </details>
 
         </section>
 
@@ -350,10 +390,10 @@
           <div class="two-col">
 
             <div class="panel">
-              <span class="eyebrow">MANUAL OVERRIDE</span>
-              <h2>空调手动控制</h2>
-              <p class="muted">停用自动调度，指令仍须通过独立安全检查。</p>
-              <div id="cxControl" hidden>
+              <!-- <span class="eyebrow">MANUAL OVERRIDE</span> -->
+              <h2>设备指令控制</h2>
+              <!-- <p id="manualControlHint" class="muted" role="status">正在读取手动控制状态…</p> -->
+              <fieldset id="cxControl" aria-label="CX-IR001 手动控制" hidden>
                 <p id="cxTarget"></p>
                 <!-- <p class="muted">这里只控制真实空调；监测数据当前为模拟数据。按钮每次发送一项指令。学习风速信号可能同时改变学习时的温度、模式和开关。</p> -->
                 <!-- 这里有bug，设置gap间隔不太行 -->
@@ -366,6 +406,7 @@
                   <select id="cxTemp"></select>
                 </label>
                 <button type="button" data-cx="temp">设置温度</button>
+                <p id="cxTemperatureQueueStatus" class="muted" role="status" hidden></p>
                 <label>
                   风速
                   <select id="cxFan">
@@ -400,9 +441,9 @@
                 </label>
                 <button type="button" data-cx="light">设置灯光</button>
                 <pre id="cxResult">尚未发送真实控制指令</pre>
-              </div>
+              </fieldset>
 
-              <form id="manualForm">
+              <form id="manualForm" hidden>
                 <label class="inline">开启空调<input id="acOn" type="checkbox" checked></label>
                 <label>
                   温度设定点 °C
@@ -420,7 +461,7 @@
             <div class="panel">
               <span class="eyebrow">POLICY SCHEDULER</span>
               <h2>自动控制</h2>
-
+              <!-- <p id="strategyActionRange" class="muted" hidden></p> -->
               <form id="controlForm">
                 <label>
                   控制策略
@@ -437,7 +478,7 @@
 
               <form id="intervalForm" class="divider">
                 <label>传感器采集周期 / 秒<input id="samplingInterval" type="number" min="0.1" step="0.1" required></label>
-                <label>网页轮询周期 / 秒<input id="webPollInterval" type="number" min="0.1" max="86400" step="any" required disabled></label>
+                <label>网页轮询周期 / 秒<input id="webPollInterval" type="number" min="0.1" max="86400" step="any" required></label>
                 <label>控制周期 / 秒<input id="controlInterval" type="number" min="0.1" step="0.1" required></label>
                 <button class="secondary">更新周期</button>
 
@@ -450,7 +491,7 @@
             <dl id="controlStatus"></dl>
           </div>
 
-          <div class="panel">
+          <div class="panel" hidden>
             <h2>虚拟扰动实验</h2>
 
             <form id="disturbanceForm" class="row-form">
@@ -546,6 +587,10 @@
                 <input id="dataLive" type="checkbox">
                 实时刷新
               </label>
+              <label>来源 <select id="dataSource">
+                <option value="hardware">实测</option>
+                <option value="simulated">模拟历史</option>
+              </select></label>
               <button id="dataExport" type="button" class="secondary">导出 CSV</button>
             </div>
 

@@ -11,9 +11,10 @@ import os
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from Servers.telemetry import decode_sample
 from sensor_platform.action_logger import ACTION_COLUMNS, EVENT_COLUMNS
 from sensor_platform.alignment import align_rows
 from sensor_platform.data_storage import DETAIL_COLUMNS, MEASUREMENT_FILES
@@ -78,6 +79,12 @@ CREATE TABLE IF NOT EXISTS server_samples (
     payload_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS server_ingest_cursor (
+    source TEXT PRIMARY KEY,
+    file_identity TEXT NOT NULL,
+    byte_offset INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS energy_samples (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp TEXT NOT NULL,
@@ -103,6 +110,8 @@ CREATE INDEX IF NOT EXISTS idx_actions_time ON actions(timestamp);
 CREATE INDEX IF NOT EXISTS idx_events_time ON events(timestamp);
 CREATE INDEX IF NOT EXISTS idx_server_samples_time ON server_samples(timestamp);
 CREATE INDEX IF NOT EXISTS idx_energy_samples_time ON energy_samples(timestamp);
+CREATE VIEW IF NOT EXISTS hardware_samples AS SELECT * FROM samples WHERE simulation_mode='hardware';
+CREATE VIEW IF NOT EXISTS simulated_samples AS SELECT * FROM samples WHERE simulation_mode='simulated';
 """
 
 
@@ -153,7 +162,7 @@ class PlatformStorage:
     def _now(self):
         return utcnow().isoformat()
 
-    def _segment_row(self, segment_id):
+    def segment(self, segment_id):
         with self.lock:
             row = self.conn.execute(
                 "SELECT * FROM control_segments WHERE segment_id=?", (segment_id,)
@@ -210,7 +219,7 @@ class PlatformStorage:
         return self._segment_id
 
     def current_segment(self):
-        return self._segment_row(self._segment_id) if self._segment_id else None
+        return self.segment(self._segment_id) if self._segment_id else None
 
     def segment_ids(self):
         with self.lock:
@@ -299,12 +308,56 @@ class PlatformStorage:
             )
             self.conn.commit()
 
+    def import_server_samples(self, path):
+        try:
+            stream = path.open("rb")
+        except FileNotFoundError:
+            return
+        with stream, self.lock, self.conn:
+            stat = os.fstat(stream.fileno())
+            identity = f"{stat.st_dev}:{stat.st_ino}"
+            source = str(path.resolve())
+            cursor = self.conn.execute(
+                "SELECT file_identity, byte_offset FROM server_ingest_cursor WHERE source=?", (source,)
+            ).fetchone()
+            offset = cursor["byte_offset"] if cursor and cursor["file_identity"] == identity else 0
+            if offset > stat.st_size:
+                offset = 0
+            stream.seek(offset)
+            for _ in range(256):
+                line = stream.readline()
+                if not line.endswith(b"\n"):
+                    break
+                offset = stream.tell()
+                try:
+                    sample, timestamp = decode_sample(line)
+                    utc = timestamp.astimezone(timezone.utc).isoformat()
+                    ts_ms = int(timestamp.timestamp() * 1000)
+                except (TypeError, ValueError, OverflowError, RecursionError):
+                    continue
+                segment = self.conn.execute(
+                    "SELECT segment_id FROM control_segments WHERE started_at<=? "
+                    "AND (ended_at IS NULL OR ended_at>?) ORDER BY started_at DESC LIMIT 1", (utc, utc)
+                ).fetchone()
+                payload = {"timestamp": ts_ms, "sample": sample, "quality": "ok"}
+                self.conn.execute(
+                    "INSERT INTO server_samples (timestamp, ts_ms, segment_id, payload_json) VALUES (?, ?, ?, ?)",
+                    (utc, ts_ms, segment["segment_id"] if segment else None,
+                     json.dumps(payload, ensure_ascii=False, allow_nan=False)),
+                )
+            if cursor is None or cursor["file_identity"] != identity or offset != cursor["byte_offset"]:
+                self.conn.execute(
+                    "INSERT INTO server_ingest_cursor (source, file_identity, byte_offset) VALUES (?, ?, ?) "
+                    "ON CONFLICT(source) DO UPDATE SET file_identity=excluded.file_identity, byte_offset=excluded.byte_offset",
+                    (source, identity, offset),
+                )
+
     # ------------------------------------------------------------------ reads
     @staticmethod
     def _where_segment(segment_id):
         return (" WHERE segment_id=?", (segment_id,)) if segment_id else ("", ())
 
-    def readings(self, segment_id=None, sensor_id=None, measurement=None, column=None, limit=2000):
+    def readings(self, segment_id=None, sensor_id=None, measurement=None, column=None, limit=2000, source=None):
         clauses, params = [], []
         if segment_id:
             clauses.append("segment_id=?")
@@ -318,6 +371,9 @@ class PlatformStorage:
         if column:
             clauses.append("column_name=?")
             params.append(column)
+        if source:
+            clauses.append("simulation_mode=?")
+            params.append(source)
         sql = "SELECT * FROM samples"
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
@@ -384,8 +440,8 @@ class PlatformStorage:
         result.reverse()
         return result
 
-    def wide(self, measurement, segment_id=None, limit=2000):
-        rows = self.readings(segment_id=segment_id, measurement=measurement, limit=limit)
+    def wide(self, measurement, segment_id=None, limit=2000, source=None):
+        rows = self.readings(segment_id=segment_id, measurement=measurement, limit=limit, source=source)
         columns = []
         table = {}
         order = []
@@ -407,9 +463,11 @@ class PlatformStorage:
             result.append(row)
         return result, columns
 
-    def aligned(self, segment_id=None, interval=5, stale_seconds=20, limit=2000):
-        readings = self.readings(segment_id=segment_id, limit=None)
+    def aligned(self, segment_id=None, interval=5, stale_seconds=20, limit=2000, source=None):
+        readings = self.readings(segment_id=segment_id, limit=None, source=source)
         actions = self.actions(segment_id=segment_id, limit=None)
+        if source:
+            actions = [row for row in actions if row.get("simulation_mode",source)==source]
         if not readings:
             return []
         start = min(datetime.fromisoformat(r["ReadTimestamp"]) for r in readings if r["ReadTimestamp"])
@@ -429,10 +487,15 @@ class PlatformStorage:
             ).fetchone()
         return json.loads(row["payload_json"]) if row else None
 
-    def server_history(self, limit=300):
+    def server_history(self, limit=300, source=None):
+        where, params = "", []
+        if source:
+            where = "WHERE (CASE WHEN json_extract(payload_json,'$.quality')='simulated' THEN 'simulated' ELSE 'hardware' END)=?"
+            params.append(source)
         with self.lock:
             rows = self.conn.execute(
-                "SELECT payload_json FROM server_samples ORDER BY id DESC LIMIT ?", (int(limit),)
+                f"SELECT payload_json FROM server_samples {where} ORDER BY id DESC LIMIT ?",
+                (*params,int(limit)),
             ).fetchall()
         result = [json.loads(r["payload_json"]) for r in rows]
         result.reverse()
@@ -448,12 +511,38 @@ class PlatformStorage:
         return result
 
     # ------------------------------------------------------------------ chart series
-    def sensor_series(self, sensor_id, measurement, column, from_ms, to_ms, bucket_ms=None, segment_id=None):
+    def history_source(self, segment_id=None):
+        if segment_id:
+            with self.lock:
+                row = self.conn.execute(
+                    "SELECT simulation_mode FROM samples WHERE segment_id=? LIMIT 1", (segment_id,),
+                ).fetchone()
+            if row and row["simulation_mode"] in ("hardware","simulated"):
+                return row["simulation_mode"]
+        return self.simulation_mode
+
+    def recorded_sensor_points(self, segment_id):
+        with self.lock:
+            rows = self.conn.execute(
+                """SELECT DISTINCT sensor_id, sensor_name, slave_id, channel, measurement,
+                                   column_name AS column, unit
+                   FROM samples WHERE segment_id=? ORDER BY sensor_id, measurement, column""",
+                (segment_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def sensor_series(self, sensor_id, measurement, column, from_ms, to_ms, bucket_ms=None,
+                      segment_id=None, binding=None, source=None):
         clauses = ["sensor_id=?", "measurement=?", "column_name=?", "ts_ms>=?", "ts_ms<=?"]
         params = [sensor_id, measurement, column, from_ms, to_ms]
         if segment_id:
             clauses.append("segment_id=?")
             params.append(segment_id)
+        if binding is not None:
+            clauses.extend(("slave_id=?", "channel=?"))
+            params.extend(binding)
+        clauses.append("simulation_mode=?")
+        params.append(source or self.history_source(segment_id))
         where = " AND ".join(clauses)
         with self.lock:
             if bucket_ms and bucket_ms > 0:
@@ -499,7 +588,7 @@ class PlatformStorage:
             values = selected
         return values[0] if len(values) == 1 else values
 
-    def _json_series(self, table, path, from_ms, to_ms, bucket_ms=None, segment_id=None):
+    def _json_series(self, table, path, from_ms, to_ms, bucket_ms=None, segment_id=None, source=None):
         clauses = ["ts_ms>=?", "ts_ms<=?"]
         params = [from_ms, to_ms]
         if segment_id:
@@ -520,6 +609,10 @@ class PlatformStorage:
             try:
                 payload = json.loads(row["payload_json"])
             except (TypeError, ValueError):
+                continue
+            if not isinstance(payload,dict):
+                continue
+            if source and ("simulated" if payload.get("quality")=="simulated" else "hardware") != source:
                 continue
             raw = self._json_path(payload, path)
             if raw is None:
@@ -557,22 +650,24 @@ class PlatformStorage:
             for key, item in sorted(grouped.items())
         ]
 
-    def series(self, keys, from_ms, to_ms, bucket_ms=None, segment_id=None):
+    def series(self, keys, from_ms, to_ms, bucket_ms=None, segment_id=None, bindings=None, source=None):
+        source=source or self.history_source(segment_id)
         result = []
         for key in keys:
             parts = key.split(":", 3)
             if parts[0] == "sensor" and len(parts) == 4:
                 _, sensor_id, measurement, column = parts
                 points = self.sensor_series(
-                    sensor_id, measurement, column, from_ms, to_ms, bucket_ms, segment_id
+                    sensor_id, measurement, column, from_ms, to_ms, bucket_ms, segment_id,
+                    binding=(bindings or {}).get(key), source=source,
                 )
             elif parts[0] == "energy" and len(parts) >= 2:
                 points = self._json_series(
-                    "energy_samples", ":".join(parts[1:]), from_ms, to_ms, bucket_ms, segment_id
+                    "energy_samples", ":".join(parts[1:]), from_ms, to_ms, bucket_ms, segment_id, source
                 )
             elif parts[0] == "server" and len(parts) >= 2:
                 points = self._json_series(
-                    "server_samples", ":".join(parts[1:]), from_ms, to_ms, bucket_ms, segment_id
+                    "server_samples", ":".join(parts[1:]), from_ms, to_ms, bucket_ms, segment_id, source
                 )
             else:
                 points = []
@@ -582,6 +677,9 @@ class PlatformStorage:
     # ------------------------------------------------------------------ exports
     def history_rows(self, name, segment_id=None, query=None, limit=300):
         query = query or {}
+        source=(query.get("source") or [self.history_source(segment_id)])[0]
+        if source not in ("hardware","simulated"):
+            raise ValueError("Unknown history source")
         if name == "readings.csv":
             return self.readings(
                 segment_id=segment_id,
@@ -589,10 +687,11 @@ class PlatformStorage:
                 measurement=(query.get("measurement") or [None])[0],
                 column=(query.get("column") or [None])[0],
                 limit=limit,
+                source=source,
             )
         if name in MEASUREMENT_FILES.values():
             measurement = next(k for k, v in MEASUREMENT_FILES.items() if v == name)
-            rows, _ = self.wide(measurement, segment_id=segment_id, limit=limit)
+            rows, _ = self.wide(measurement, segment_id=segment_id, limit=limit, source=source)
             return rows
         if name == "actions.csv":
             return self.actions(segment_id=segment_id, limit=limit)
@@ -604,6 +703,7 @@ class PlatformStorage:
                 interval=float(query.get("interval", [5])[0]),
                 stale_seconds=float(query.get("stale_seconds", [20])[0]),
                 limit=limit,
+                source=source,
             )
         if name == "fan_speed_raw.csv":
             return []
@@ -619,7 +719,8 @@ class PlatformStorage:
             columns = EVENT_COLUMNS
         elif name in MEASUREMENT_FILES.values():
             measurement = next(k for k, v in MEASUREMENT_FILES.items() if v == name)
-            _, cols = self.wide(measurement, segment_id=segment_id, limit=limit)
+            source=((query or {}).get("source") or [self.history_source(segment_id)])[0]
+            _, cols = self.wide(measurement, segment_id=segment_id, limit=limit, source=source)
             columns = ("Timestamp", *cols)
         elif name == "aligned_dataset.csv":
             columns = list(rows[0].keys()) if rows else ("Timestamp",)

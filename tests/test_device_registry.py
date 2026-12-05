@@ -23,28 +23,51 @@ class RegistryTests(unittest.TestCase):
     def setUp(self):
         self.registry = DeviceRegistry()
 
-    def bound_registry(self):
-        data = deepcopy(self.registry.data)
-        for p in data['probes']:
-            n = int(p['id'].split('_')[1])
-            p.update(channel=n if n <= 10 else n - 10, installed=True)
-        return DeviceRegistry(data)
-
-    def test_sheet_addresses_and_user_module_assignment(self):
-        self.assertEqual({d['address'] for d in self.registry.devices.values()}, set(range(1,31)))
-        self.assertEqual({p['module_id'] for p in self.registry.data['probes'][:10]}, {'DEV_26'})
-        self.assertEqual({p['module_id'] for p in self.registry.data['probes'][10:]}, {'DEV_25'})
+    def test_sheet_addresses_and_site_pt100_wiring(self):
+        self.assertEqual({d['address'] for d in self.registry.devices.values()},
+                         set(range(1, 12)) | set(range(18, 31)))
         self.assertEqual(
-            [p['channel'] for p in self.registry.data['probes']],
-            [*range(1,11),*range(1,9)],
+            [(p['sensor_id'], p['slave_id'], p['role'], p['source_row'], p['installed'], p['binding_status'])
+             for p in self.registry.describe() if p['measurement'] == 'power' and 9 <= p['slave_id'] < 18],
+            [
+                ('DEV_09', 9, 'ac_power', 11, True, 'ready'),
+                ('DEV_10', 10, 'server_power', 12, True, 'ready'),
+                ('DEV_11', 11, 'reserve_power', 16, True, 'ready'),
+            ],
+        )
+        self.assertEqual(
+            {(p.slave_id, p.channel): p.sensor_id
+             for p in self.registry.measurements('hardware') if p.sensor_type == 'pt100'},
+            {
+                (25, 1): 'PT_15', (25, 2): 'PT_16', (25, 3): 'PT_11', (25, 4): 'PT_12',
+                (25, 5): 'PT_07', (25, 6): 'PT_09', (25, 7): 'PT_08', (25, 8): 'PT_10',
+                (26, 1): 'PT_01', (26, 2): 'PT_02', (26, 3): 'PT_03', (26, 4): 'PT_04',
+                (26, 5): 'PT_05', (26, 6): 'PT_06', (26, 7): 'PT_13', (26, 9): 'PT_14',
+                (26, 10): 'PT_17', (26, 11): 'PT_18',
+            },
         )
         points = self.registry.measurements('simulation')
         self.assertEqual(len(points),37)
         self.assertEqual({p.slave_id for p in points},set(range(2,9))|set(range(19,27)))
-        self.assertEqual({p.slave_id for p in self.registry.measurements('hardware')},{2,3,19})
+        hardware = self.registry.measurements('hardware')
+        self.assertEqual({p.slave_id for p in hardware}, set(range(2, 12)) | set(range(19, 27)) | {28, 29})
+        co2_points = [p for p in hardware if p.measurement == "co2"]
+        self.assertEqual([(p.sensor_id, p.slave_id, p.register_address, p.function_code, p.register_count)
+                          for p in co2_points],
+                         [("DEV_28", 28, 5, 3, 1), ("DEV_29", 29, 5, 3, 1)])
+        self.assertEqual([decode_value(p, [633]) for p in co2_points], [633, 633])
+        meter_points = [p for p in hardware if p.bus == 'power_meters']
+        self.assertEqual(len(meter_points), 15)
+        for address in (9, 10, 11):
+            self.assertEqual(
+                [(p.measurement, p.register_address) for p in meter_points if p.slave_id == address],
+                [('voltage', 0), ('current', 2), ('power', 4), ('power_factor', 6), ('frequency', 14)],
+            )
+        self.assertTrue(all((p.function_code, p.register_count, p.data_type, p.scale_factor) ==
+                            (4, 2, 'Float32', 1.0) for p in meter_points))
 
     def test_manual_examples_and_fault_do_not_pollute_csv(self):
-        points = self.bound_registry().measurements('simulation')
+        points = self.registry.measurements('simulation')
         temp = next(p for p in points if p.sensor_id=='DEV_19' and p.measurement=='temperature')
         humidity = next(p for p in points if p.sensor_id=='DEV_19' and p.measurement=='humidity')
         self.assertEqual((humidity.register_address,temp.register_address),(0,1))
@@ -69,9 +92,12 @@ class RegistryTests(unittest.TestCase):
             self.assertEqual(read_csv(storage.run_dir/'readings.csv')[0]['Value'],'')
 
     def test_module_channel_validation_and_read_plan(self):
-        registry=self.bound_registry()
+        registry=self.registry
         blocks=build_read_plan(registry.measurements('simulation'))
-        self.assertEqual([(b.slave_id,b.function_code,b.start,b.end) for b in blocks if b.slave_id>=25],[(25,4,0,8),(26,4,0,10)])
+        self.assertEqual(
+            [(b.slave_id, b.function_code, b.start, b.end) for b in blocks if b.slave_id >= 25],
+            [(25, 4, 0, 8), (26, 4, 0, 7), (26, 4, 8, 11)],
+        )
         for channel in (0,17,True):
             data=deepcopy(registry.data);data['probes'][0]['channel']=channel
             with self.assertRaises(ValueError):DeviceRegistry(data)
@@ -81,12 +107,13 @@ class RegistryTests(unittest.TestCase):
     def test_pending_points_never_gain_simulated_values(self):
         rows=self.registry.status([], 'simulation',20,utcnow())
         self.assertEqual(sum(p['quality']=='channel_pending' for p in rows),0)
-        self.assertEqual(sum(p['binding_status']=='ready' for p in rows),37)
+        self.assertEqual(sum(p['binding_status']=='ready' for p in rows),54)
         self.assertTrue(all(p['value'] is None for p in rows))
-        self.assertTrue(all(p['quality']=='protocol_pending' for p in rows if p['measurement'] in ('power','door','co2','illuminance')))
+        self.assertTrue(all(p['quality']=='protocol_pending' for p in rows
+                            if p['sensor_id'] in ('DEV_18','DEV_27','DEV_30')))
 
     def test_registry_simulator_parser_and_stale_status(self):
-        registry=self.bound_registry();points=registry.measurements('simulation')
+        registry=self.registry;points=registry.measurements('simulation')
         environment=RoomEnvironment(load_settings()['simulation'])
         context=build_context(points);update_registers(context,points,SignalGenerator(42,environment),0)
         class Client:
@@ -100,10 +127,12 @@ class RegistryTests(unittest.TestCase):
         obs=runtime.observation()
         self.assertTrue(obs['healthy'])
         self.assertGreater(obs['outdoor_temperature'],obs['air_temperature']+3)
-        self.assertEqual(obs['server_powers'],[None]*4)
+        self.assertEqual(obs['server_powers'],[None])
         rows=registry.status(readings,'simulation',20,utcnow()+timedelta(seconds=21))
         self.assertTrue(all(p['value'] is None for p in rows))
-        self.assertTrue(all(p['quality']=='stale' for p in rows if p['binding_status']=='ready'))
+        sampled = {(p.sensor_id,p.measurement) for p in points}
+        self.assertTrue(all(p['quality']=='stale' for p in rows
+                            if (p['sensor_id'],p['measurement']) in sampled))
 
     def test_serial_uses_settings_and_paces_reads(self):
         cfg=load_settings();cfg['sensor_mode']='hardware';cfg['sensors']['serial_port']='COM77'

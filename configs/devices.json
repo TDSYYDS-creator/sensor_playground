@@ -2,8 +2,8 @@
   "version": 1,
   "source": "地址.xlsx / Sheet1 (2)",
   "direction_rule": "房间以前门向内看为准；设备左右以正面对设备为准。",
-  "module_assignment_source": "用户确认：8 路接贴片，16 路接棒状 PT100；逐通道对应按表格顺序预分配，待现场核对。",
-  "pt100_channel_preset": "通道为预分配占位：PT_01-PT_10 -> DEV_26 通道1-10；PT_11-PT_18 -> DEV_25 通道1-8。现场接线核对前 installed 保持 false。",
+  "module_assignment_source": "用户提供的 8 路和 16 路 PT100 现场接线图",
+  "pt100_direction_rule": "从玻璃房门进入、面向机箱确定左右，从进门处数第 2 或第 3 块地板或玻璃。",
   "devices": [
     {
       "id": "DEV_01",
@@ -29,7 +29,7 @@
       "twin": {
         "objectName": "Server_01",
         "position": [
-          0.1,
+          0.9,
           0.5,
           0.0
         ],
@@ -52,7 +52,7 @@
       "twin": {
         "objectName": "Server_01",
         "position": [
-          0.37,
+          0.63,
           0.5,
           0.0
         ],
@@ -70,12 +70,12 @@
       "protocol": "rs_fs_v3_6",
       "role": "server_outlet_velocity",
       "source_row": 6,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "twin": {
         "objectName": "Server_01",
         "position": [
-          0.63,
+          0.37,
           0.5,
           0.0
         ],
@@ -93,12 +93,12 @@
       "protocol": "rs_fs_v3_6",
       "role": "server_outlet_velocity",
       "source_row": 7,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "twin": {
         "objectName": "Server_01",
         "position": [
-          0.9,
+          0.1,
           0.5,
           0.0
         ],
@@ -116,7 +116,7 @@
       "protocol": "rs_fs_v3_6",
       "role": "server_inlet_velocity",
       "source_row": 8,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "twin": {
         "objectName": "Server_01",
@@ -139,7 +139,7 @@
       "protocol": "rs_fs_v3_6",
       "role": "server_inlet_velocity",
       "source_row": 9,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "twin": {
         "objectName": "Server_01",
@@ -162,7 +162,7 @@
       "protocol": "rs_fs_v3_6",
       "role": "supply_velocity",
       "source_row": 10,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "twin": {
         "objectName": "Air_Conditioner_01",
@@ -180,12 +180,13 @@
     {
       "id": "DEV_09",
       "address": 9,
-      "name": "空调功率",
+      "name": "空调功率计",
       "kind": "sensor",
-      "protocol": null,
+      "protocol": "site_power_meter",
+      "bus": "power_meters",
       "role": "ac_power",
       "source_row": 11,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "measurement": "power",
       "unit": "W"
@@ -193,12 +194,13 @@
     {
       "id": "DEV_10",
       "address": 10,
-      "name": "服务器功率左",
+      "name": "服务器功率计",
       "kind": "sensor",
-      "protocol": null,
+      "protocol": "site_power_meter",
+      "bus": "power_meters",
       "role": "server_power",
       "source_row": 12,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "measurement": "power",
       "unit": "W"
@@ -206,90 +208,13 @@
     {
       "id": "DEV_11",
       "address": 11,
-      "name": "服务器功率左中",
+      "name": "备用服务器功率计",
       "kind": "sensor",
-      "protocol": null,
-      "role": "server_power",
-      "source_row": 13,
-      "installed": false,
-      "enabled": true,
-      "measurement": "power",
-      "unit": "W"
-    },
-    {
-      "id": "DEV_12",
-      "address": 12,
-      "name": "服务器功率右中",
-      "kind": "sensor",
-      "protocol": null,
-      "role": "server_power",
-      "source_row": 14,
-      "installed": false,
-      "enabled": true,
-      "measurement": "power",
-      "unit": "W"
-    },
-    {
-      "id": "DEV_13",
-      "address": 13,
-      "name": "服务器功率右",
-      "kind": "sensor",
-      "protocol": null,
-      "role": "server_power",
-      "source_row": 15,
-      "installed": false,
-      "enabled": true,
-      "measurement": "power",
-      "unit": "W"
-    },
-    {
-      "id": "DEV_14",
-      "address": 14,
-      "name": "备用服务器 1",
-      "kind": "sensor",
-      "protocol": null,
+      "protocol": "site_power_meter",
+      "bus": "power_meters",
       "role": "reserve_power",
       "source_row": 16,
-      "installed": false,
-      "enabled": true,
-      "measurement": "power",
-      "unit": "W"
-    },
-    {
-      "id": "DEV_15",
-      "address": 15,
-      "name": "备用服务器 2",
-      "kind": "sensor",
-      "protocol": null,
-      "role": "reserve_power",
-      "source_row": 17,
-      "installed": false,
-      "enabled": true,
-      "measurement": "power",
-      "unit": "W"
-    },
-    {
-      "id": "DEV_16",
-      "address": 16,
-      "name": "备用服务器 3",
-      "kind": "sensor",
-      "protocol": null,
-      "role": "reserve_power",
-      "source_row": 18,
-      "installed": false,
-      "enabled": true,
-      "measurement": "power",
-      "unit": "W"
-    },
-    {
-      "id": "DEV_17",
-      "address": 17,
-      "name": "备用服务器 4",
-      "kind": "sensor",
-      "protocol": null,
-      "role": "reserve_power",
-      "source_row": 19,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "measurement": "power",
       "unit": "W"
@@ -299,7 +224,7 @@
       "address": 18,
       "name": "门磁开关",
       "kind": "sensor",
-      "protocol": null,
+      "protocol": "door_open_close",
       "role": "door",
       "source_row": 20,
       "installed": true,
@@ -326,7 +251,7 @@
       "protocol": "rs_ws_v3",
       "role": "room",
       "source_row": 22,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "twin": {
         "objectName": "Building",
@@ -349,7 +274,7 @@
       "protocol": "rs_ws_v3",
       "role": "room",
       "source_row": 23,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "twin": {
         "objectName": "Building",
@@ -370,7 +295,7 @@
       "protocol": "rs_ws_v3",
       "role": "room",
       "source_row": 24,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "twin": {
         "objectName": "Building",
@@ -391,7 +316,7 @@
       "protocol": "rs_ws_v3",
       "role": "room",
       "source_row": 25,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "twin": {
         "objectName": "Building",
@@ -412,7 +337,7 @@
       "protocol": "rs_ws_v3",
       "role": "room",
       "source_row": 26,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "twin": {
         "objectName": "Building",
@@ -428,24 +353,24 @@
     {
       "id": "DEV_25",
       "address": 25,
-      "name": "贴片温度 8 路变送器",
+      "name": "PT100 8 路变送器",
       "kind": "module",
       "protocol": "zs_pt100",
       "role": "",
       "source_row": 45,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "channels": 8
     },
     {
       "id": "DEV_26",
       "address": 26,
-      "name": "棒状 PT100 16 路变送器",
+      "name": "PT100 16 路变送器",
       "kind": "module",
       "protocol": "zs_pt100",
       "role": "",
       "source_row": 46,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "channels": 16
     },
@@ -465,12 +390,12 @@
     {
       "id": "DEV_28",
       "address": 28,
-      "name": "二氧化碳传感器 1",
+      "name": "室内 CO₂ 浓度",
       "kind": "sensor",
-      "protocol": null,
+      "protocol": "tastek_co2_v1_6",
       "role": "",
       "source_row": 50,
-      "installed": false,
+      "installed": true,
       "enabled": true,
       "measurement": "co2",
       "unit": "ppm",
@@ -490,12 +415,12 @@
     {
       "id": "DEV_29",
       "address": 29,
-      "name": "二氧化碳传感器 2",
+      "name": "室外 CO₂ 浓度",
       "kind": "sensor",
-      "protocol": null,
+      "protocol": "tastek_co2_v1_6",
       "role": "",
-      "source_row": 50,
-      "installed": false,
+      "source_row": 51,
+      "installed": true,
       "enabled": true,
       "measurement": "co2",
       "unit": "ppm"
@@ -507,7 +432,7 @@
       "kind": "sensor",
       "protocol": null,
       "role": "",
-      "source_row": 51,
+      "source_row": 52,
       "installed": false,
       "enabled": true,
       "measurement": "illuminance",
@@ -520,7 +445,7 @@
       "name": "空调进风左",
       "module_id": "DEV_26",
       "channel": 1,
-      "installed": false,
+      "installed": true,
       "role": "return_temperature",
       "source_row": 27,
       "twin": {
@@ -541,7 +466,7 @@
       "name": "空调进风右",
       "module_id": "DEV_26",
       "channel": 2,
-      "installed": false,
+      "installed": true,
       "role": "return_temperature",
       "source_row": 28,
       "twin": {
@@ -562,7 +487,7 @@
       "name": "空调出风左",
       "module_id": "DEV_26",
       "channel": 3,
-      "installed": false,
+      "installed": true,
       "role": "supply_temperature",
       "source_row": 29,
       "twin": {
@@ -583,7 +508,7 @@
       "name": "空调出风右",
       "module_id": "DEV_26",
       "channel": 4,
-      "installed": false,
+      "installed": true,
       "role": "supply_temperature",
       "source_row": 30,
       "twin": {
@@ -604,7 +529,7 @@
       "name": "服务器进风左",
       "module_id": "DEV_26",
       "channel": 5,
-      "installed": false,
+      "installed": true,
       "role": "server_inlet_temperature",
       "source_row": 31,
       "twin": {
@@ -625,7 +550,7 @@
       "name": "服务器进风右",
       "module_id": "DEV_26",
       "channel": 6,
-      "installed": false,
+      "installed": true,
       "role": "server_inlet_temperature",
       "source_row": 32,
       "twin": {
@@ -644,15 +569,15 @@
     {
       "id": "PT_07",
       "name": "服务器出风左",
-      "module_id": "DEV_26",
-      "channel": 7,
-      "installed": false,
+      "module_id": "DEV_25",
+      "channel": 5,
+      "installed": true,
       "role": "server_outlet_temperature",
       "source_row": 33,
       "twin": {
         "objectName": "Server_01",
         "position": [
-          0.1,
+          0.9,
           0.5,
           0.0
         ],
@@ -665,15 +590,15 @@
     {
       "id": "PT_08",
       "name": "服务器出风左中",
-      "module_id": "DEV_26",
-      "channel": 8,
-      "installed": false,
+      "module_id": "DEV_25",
+      "channel": 7,
+      "installed": true,
       "role": "server_outlet_temperature",
       "source_row": 34,
       "twin": {
         "objectName": "Server_01",
         "position": [
-          0.37,
+          0.63,
           0.5,
           0.0
         ],
@@ -686,15 +611,15 @@
     {
       "id": "PT_09",
       "name": "服务器出风右中",
-      "module_id": "DEV_26",
-      "channel": 9,
-      "installed": false,
+      "module_id": "DEV_25",
+      "channel": 6,
+      "installed": true,
       "role": "server_outlet_temperature",
       "source_row": 35,
       "twin": {
         "objectName": "Server_01",
         "position": [
-          0.63,
+          0.37,
           0.5,
           0.0
         ],
@@ -707,15 +632,15 @@
     {
       "id": "PT_10",
       "name": "服务器出风右",
-      "module_id": "DEV_26",
-      "channel": 10,
-      "installed": false,
+      "module_id": "DEV_25",
+      "channel": 8,
+      "installed": true,
       "role": "server_outlet_temperature",
       "source_row": 36,
       "twin": {
         "objectName": "Server_01",
         "position": [
-          0.9,
+          0.1,
           0.5,
           0.0
         ],
@@ -727,10 +652,10 @@
     },
     {
       "id": "PT_11",
-      "name": "房间地板1",
+      "name": "地三内（地板第 3 块）",
       "module_id": "DEV_25",
-      "channel": 1,
-      "installed": false,
+      "channel": 3,
+      "installed": true,
       "role": "surface_temperature",
       "source_row": 37,
       "twin": {
@@ -745,10 +670,10 @@
     },
     {
       "id": "PT_12",
-      "name": "房间地板2",
+      "name": "地二内（地板第 2 块）",
       "module_id": "DEV_25",
-      "channel": 2,
-      "installed": false,
+      "channel": 4,
+      "installed": true,
       "role": "surface_temperature",
       "source_row": 38,
       "twin": {
@@ -763,10 +688,10 @@
     },
     {
       "id": "PT_13",
-      "name": "玻璃墙壁左1",
-      "module_id": "DEV_25",
-      "channel": 3,
-      "installed": false,
+      "name": "左三内（左侧第 3 块玻璃）",
+      "module_id": "DEV_26",
+      "channel": 7,
+      "installed": true,
       "role": "surface_temperature",
       "source_row": 39,
       "twin": {
@@ -781,10 +706,10 @@
     },
     {
       "id": "PT_14",
-      "name": "玻璃墙壁左2",
-      "module_id": "DEV_25",
-      "channel": 4,
-      "installed": false,
+      "name": "左二内（左侧第 2 块玻璃）",
+      "module_id": "DEV_26",
+      "channel": 9,
+      "installed": true,
       "role": "surface_temperature",
       "source_row": 40,
       "twin": {
@@ -799,10 +724,10 @@
     },
     {
       "id": "PT_15",
-      "name": "玻璃墙壁右1",
+      "name": "右三内（右侧第 3 块玻璃）",
       "module_id": "DEV_25",
-      "channel": 5,
-      "installed": false,
+      "channel": 1,
+      "installed": true,
       "role": "surface_temperature",
       "source_row": 41,
       "twin": {
@@ -817,10 +742,10 @@
     },
     {
       "id": "PT_16",
-      "name": "玻璃墙壁右2",
+      "name": "右二内（右侧第 2 块玻璃）",
       "module_id": "DEV_25",
-      "channel": 6,
-      "installed": false,
+      "channel": 2,
+      "installed": true,
       "role": "surface_temperature",
       "source_row": 42,
       "twin": {
@@ -835,10 +760,10 @@
     },
     {
       "id": "PT_17",
-      "name": "玻璃墙壁顶1",
-      "module_id": "DEV_25",
-      "channel": 7,
-      "installed": false,
+      "name": "上三内（顶部第 3 块玻璃）",
+      "module_id": "DEV_26",
+      "channel": 10,
+      "installed": true,
       "role": "surface_temperature",
       "source_row": 43,
       "twin": {
@@ -853,10 +778,10 @@
     },
     {
       "id": "PT_18",
-      "name": "玻璃墙壁顶2",
-      "module_id": "DEV_25",
-      "channel": 8,
-      "installed": false,
+      "name": "上二内（顶部第 2 块玻璃）",
+      "module_id": "DEV_26",
+      "channel": 11,
+      "installed": true,
       "role": "surface_temperature",
       "source_row": 44,
       "twin": {

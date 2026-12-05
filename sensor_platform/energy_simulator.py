@@ -85,6 +85,7 @@ def simulated_energy(now, environment=None):
             "temperature_c": None,
             "humidity_pct": None,
             "co2_ppm": round(co2, 1),
+            "co2_outdoor_ppm": 420.0,
             "illuminance_lux": light,
         },
         "pv": {

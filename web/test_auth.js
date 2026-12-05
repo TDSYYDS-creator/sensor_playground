@@ -6,13 +6,13 @@ const path=require('node:path');
 const {UserStore,AuthLimiter}=require('./auth');
 const seeds=require('./users_seed.json');
 const root=path.resolve(__dirname,'..','runtime');
-const adminPassword='Unit-test-admin-password';
+const adminPassword='admin';
 
 async function fixture(work){
   await fs.mkdir(root,{recursive:true});
   const folder=await fs.mkdtemp(path.join(root,'auth-unit-'));
   const file=path.join(folder,'users.json');
-  try{const users=new UserStore(file);await users.initialize(seeds,adminPassword);await work(users,file,folder);}
+  try{const users=new UserStore(file);await users.initialize(seeds);await work(users,file,folder);}
   finally{for(const name of await fs.readdir(folder))await fs.unlink(path.join(folder,name));await fs.rmdir(folder);}
 }
 
@@ -45,18 +45,22 @@ test('Optional change requires current password; later changes cannot use the in
   assert.equal(user.initial_password,false);
 }));
 
-test('Restart and seed initialization retain changed and unchanged passwords, including admin',async()=>fixture(async(users,file)=>{
+test('Restart migrates the old admin password once and retains member passwords',async()=>fixture(async(users,file)=>{
   await users.changePassword('WU Yihui','WYHWYH','Persistent-123','Persistent-123');
-  await users.changePassword('admin',adminPassword,'Admin-persistent-456','Admin-persistent-456');
-  const before=await fs.readFile(file,'utf8');
+  assert.ok(await users.authenticate('admin',adminPassword));
+  const previousAdmin=await users.replacePassword('admin','Legacy-admin-password');
   const restarted=new UserStore(file);
-  assert.deepEqual(await restarted.initialize(seeds,'Different-startup-password'),[]);
-  assert.equal(await fs.readFile(file,'utf8'),before);
+  assert.deepEqual(await restarted.initialize(seeds),[]);
   assert.ok(await restarted.authenticate('WU Yihui','Persistent-123'));
   assert.equal(await restarted.authenticate('WU Yihui','WYHWYH'),null);
-  assert.ok(await restarted.authenticate('admin','Admin-persistent-456'));
-  assert.equal(await restarted.authenticate('admin','Different-startup-password'),null);
   assert.ok(await restarted.authenticate('SUN Yuhan','SYHSYH'));
+  const admin=await restarted.authenticate('admin',adminPassword);
+  assert.equal(admin.credential_version,previousAdmin.credential_version+1);
+  assert.equal(await restarted.authenticate('admin','Legacy-admin-password'),null);
+  await assert.rejects(()=>restarted.changePassword('admin',adminPassword,'Other-password','Other-password'),{status:403});
+  const migrated=await fs.readFile(file,'utf8');
+  assert.deepEqual(await new UserStore(file).initialize(seeds),[]);
+  assert.equal(await fs.readFile(file,'utf8'),migrated);
 }));
 
 test('Password changes and reset invalidate old credential versions',async()=>fixture(async users=>{
@@ -82,7 +86,7 @@ test('Concurrent old-password changes cannot overwrite each other',async()=>fixt
 test('Corrupt database fails closed and is never replaced by seed passwords',async()=>fixture(async(users,file)=>{
   await fs.writeFile(file,'{corrupt');
   const restarted=new UserStore(file);
-  await assert.rejects(()=>restarted.initialize(seeds,adminPassword));
+  await assert.rejects(()=>restarted.initialize(seeds));
   assert.equal(await fs.readFile(file,'utf8'),'{corrupt');
 }));
 
@@ -97,5 +101,8 @@ test('Shared school proxy permits group successes; failures are limited per acco
 test('Authentication audit records actors without password material',async()=>fixture(async(users,file,folder)=>{
   await users.audit('password_changed','WU Yihui','WU Yihui');
   const text=await fs.readFile(path.join(folder,'auth_events.jsonl'),'utf8');
-  assert.ok(text.includes('WU Yihui'));assert.ok(!text.includes('WYHWYH'));assert.ok(!text.includes('scrypt'));assert.ok(!text.includes(adminPassword));
+  const event=JSON.parse(text.trim().split('\n').at(-1));
+  const {timestamp,...details}=event;
+  assert.ok(Date.parse(timestamp));
+  assert.deepEqual(details,{event:'password_changed',actor:'WU Yihui',target:'WU Yihui'});
 }));

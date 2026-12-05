@@ -6,6 +6,7 @@ let csrf = '',
   historyRows = [],
   noticeTimer,
   currentUser = null;
+const cxTemperatureQueue = [];
 const titles = {
   monitor: '实时监测',
   hvac: '空调控制',
@@ -56,6 +57,8 @@ async function api(route, data) {
 function resetSessionView() {
   csrf = '';
   currentUser = null;
+  cxTemperatureQueue.length = 0;
+  showCxTemperatureQueue();
   $('login').hidden = false;
   $('shell').hidden = true;
   $('userAdminButton').hidden = true;
@@ -271,12 +274,13 @@ function renderServerFans(values) {
   $('serverFans').innerHTML = Array.from({ length: 12 }, (_, offset) => {
     const index = offset + 1;
     const fan = fans.get(index) || {};
-    const status = serverStatusText[fan.status] || (Number.isFinite(fan.rpm) ? '状态未知' : '未采集');
+    const hasSpeed = [fan.rpm, fan.rotor_a_rpm, fan.rotor_b_rpm].some(Number.isFinite);
+    const status = serverStatusText[fan.status] || (hasSpeed ? '状态未知' : '未采集');
     const alert = ['fault', 'warning', 'alert', 'offline'].includes(fan.status);
     return `<article class="server-fan">
       <div class="server-chip-heading">
         <strong>FAN ${String(index).padStart(2, '0')}</strong>
-        <span class="${alert ? 'server-chip-alert' : 'server-meta'}">${status}</span>
+        <span class="${alert ? 'server-chip-alert' : 'server-meta'}"></span>
       </div>
       <div class="server-fan-rotors">
         <div>
@@ -304,15 +308,28 @@ function renderServerTelemetry(telemetry = {}) {
   latestServerSample = sample;
   const collectionStatus = {
     ok: '采集在线', stale: '历史快照 · 采集离线', invalid: '采集数据异常', offline: '采集连接中断',
+    missing: '等待服务器遥测',
     // simulated: '模拟数据',
   }[quality];
   $('serverStatus').textContent = collectionStatus;
   const collectedAt = Number.isFinite(timestamp)
     ? new Date(timestamp).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—';
+  const hasSystemReadings = [
+    sample.cpu?.usage_percent, sample.memory?.used_gib, sample.memory?.usage_percent,
+  ].some(Number.isFinite) || serverList(sample.gpus).some(gpu =>
+    [gpu.gpu_utilization_percent, gpu.vram_used_mib].some(Number.isFinite));
+  let powerState = null;
+  if (quality === 'ok' || quality === 'simulated') {
+    if (sample.power_state === 'on' || sample.power_state === 'off') {
+      powerState = sample.power_state;
+    } else if (quality === 'ok' && hasSystemReadings) {
+      powerState = 'on';
+    }
+  }
   const metadata = $('serverMetadata');
   metadata.dataset.quality = quality || 'missing';
   metadata.textContent = [
-    collectionStatus, `开关机状态： ${serverStatusText[sample.power_state] || '未知'}`,
+    collectionStatus, `开关机状态： ${serverStatusText[powerState] || '未知'}`,
     `最后采集 ${collectedAt}`,
   ].filter(Boolean).join(' · ');
   const alerts = Array.isArray(sample.hardware_alerts) ? sample.hardware_alerts.filter(item => typeof item === 'string' && item) : [];
@@ -353,7 +370,7 @@ function renderServerTelemetry(telemetry = {}) {
       value: [
           serverCapacity(disk.used_gib, disk.total_gib),
           serverValue(percentage, '%', 1),
-          disk.health === 'ok' ? '' : (serverStatusText[disk.health] || '健康状态未知'),
+          // disk.health === 'ok' ? '' : (serverStatusText[disk.health] || '健康状态未知'),
         ].filter(Boolean).join(' · '),
       percentage,
       alert: ['fault', 'warning', 'alert'].includes(disk.health),
@@ -376,6 +393,7 @@ const energyQualityText = {
   ok: '实测数据',
   simulated: '模拟数据',
   partial: '部分实测',
+  mixed: '实测与模拟补位',
   not_connected: '未接入',
 };
 
@@ -412,20 +430,35 @@ function renderEnergy(energy) {
   const bike = energy.bike || {};
   const battery = energy.battery || {};
   const loads = energy.loads || {};
+  const sources = energy.sources || {};
+  const metric = (id, key, value, digits, signed = false) => {
+    energySet(id, (signed && value > 0 ? '+' : '') + energyText(value, digits));
+    if (sources[key] === 'simulated') {
+      const label = document.createElement('small');
+      label.className = 'energy-note';
+      label.textContent = ' 模拟';
+      $(id)?.append(label);
+    }
+  };
 
-  energySet('energyLabTemp', energyText(lab.temperature_c, 1));
-  energySet('energyLabHumidity', energyText(lab.humidity_pct, 1));
-  energySet('energyCo2', energyText(lab.co2_ppm, 0));
-  energySet('energyLight', energyText(lab.illuminance_lux, 0));
+  metric('energyLabTemp', 'lab.temperature_c', lab.temperature_c, 1);
+  metric('energyLabHumidity', 'lab.humidity_pct', lab.humidity_pct, 1);
+  metric('energyCo2', 'lab.co2_ppm', lab.co2_ppm, 0);
+  metric('energyOutdoorCo2', 'lab.co2_outdoor_ppm', lab.co2_outdoor_ppm, 0);
+  metric('energyLight', 'lab.illuminance_lux', lab.illuminance_lux, 0);
 
-  energySet('energyPvPower', energyText(pv.power_w, 0));
-  energySet('energyPvToday', energyText(pv.energy_today_kwh, 2));
-  energySet('energyBikePower', energyText(bike.power_w, 0));
-  energySet('energyBikeToday', energyText(bike.energy_today_kwh, 2));
+  metric('energyPvPower', 'pv.power_w', pv.power_w, 0);
+  metric('energyPvToday', 'pv.energy_today_kwh', pv.energy_today_kwh, 2);
+  metric('energyBikePower', 'bike.power_w', bike.power_w, 0);
+  metric('energyBikeToday', 'bike.energy_today_kwh', bike.energy_today_kwh, 2);
 
-  energySet('energyBatterySoc', energyText(battery.soc_pct, 1));
-  energySet('energyAcPower', energyText(loads.ac_power_w, 0));
-  energySet('energyItPower', energyText(loads.other_it_power_w, 0));
+  metric('energyBatterySoc', 'battery.soc_pct', battery.soc_pct, 1);
+  metric('energyAcPower', 'loads.ac_power_w', loads.ac_power_w, 0);
+  metric('energyItPower', 'loads.other_it_power_w', loads.other_it_power_w, 0);
+  metric('energyServerMeterPower', 'loads.server_power_w', loads.server_power_w, 0);
+  metric('energyReserveMeterPower', 'loads.reserve_power_w', loads.reserve_power_w, 0);
+  $('energyServerMeter').hidden = loads.server_power_w == null;
+  $('energyReserveMeter').hidden = loads.reserve_power_w == null;
 
   const batteryBar = $('energyBatteryBar');
   const soc = Number(battery.soc_pct);
@@ -437,7 +470,7 @@ function renderEnergy(energy) {
   if (Number.isFinite(batteryPower)) {
     const state = batteryPower > 5 ? '充电' : batteryPower < -5 ? '放电' : '待机';
     energySet('energyBatteryState', state);
-    energySet('energyBatteryPower', `${batteryPower > 0 ? '+' : ''}${energyText(batteryPower, 0)}`);
+    metric('energyBatteryPower', 'battery.power_w', batteryPower, 0, true);
   } else {
     energySet('energyBatteryState', '未接入');
     energySet('energyBatteryPower', '—');
@@ -535,13 +568,14 @@ $('serverOpenHistory').onclick = async () => {
 };
 
 function renderStatus(s) {
-  state = s;
   const webPollInput = $('webPollInterval');
   if (Number.isFinite(s.intervals.web_poll_interval)) {
-    if (webPollInput.disabled) webPollInput.value = s.intervals.web_poll_interval;
-    webPollInput.disabled = false;
+    if (!Number.isFinite(state?.intervals.web_poll_interval)) {
+      webPollInput.value = s.intervals.web_poll_interval;
+    }
     setStatusPolling(s.intervals.web_poll_interval);
   }
+  state = s;
   renderServerTelemetry(s.server_telemetry);
   renderEnergy(s.energy);
   // 缓存最近一次状态，解决模型晚于状态数据加载的问题。
@@ -678,13 +712,13 @@ function renderStatus(s) {
   const record = c.last_record || {};
   const info = {
     '当前策略': c.policy,
-    '策略版本': c.version,
+    // '策略版本': c.version,
     '自动调度': c.automatic ? '运行' : '停用',
-    '手动接管': c.manual_override ? '是' : '否',
-    '保持动作': JSON.stringify(c.action),
-    'Modbus 通信': record.communication_success === true ? '已应答' : record.execution_status === 'held' ? '保持上次指令' : record.execution_status || '尚无指令',
-    '执行确认': c.uncertain ? '状态不确定' : record.execution_status || '尚无确认',
-    '最后操作来源': record.control_source || '—'
+    // '手动接管': c.manual_override ? '是' : '否',
+    // '保持动作': JSON.stringify(c.action),
+    // 'Modbus 通信': record.communication_success === true ? '已应答' : record.execution_status === 'held' ? '保持上次指令' : record.execution_status || '尚无指令',
+    // '执行确认': c.uncertain ? '状态不确定' : record.execution_status || '尚无确认',
+    // '最后操作来源': record.control_source || '—'
   };
   $('controlStatus').innerHTML = Object.entries(info).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   renderLiveChart(s);
@@ -694,10 +728,9 @@ function renderStatus(s) {
 async function refreshPolicies() {
   catalog = await api('/policies');
   const policies = catalog.policies;
-  options('controlPolicy', policies.map(p => ({
+  options('controlPolicy', policies.filter(p => p.deployed).map(p => ({
     value: p.name,
-    label: p.name + (p.deployed ? '' : ' · 未部署'),
-    disabled: !p.deployed
+    label: p.name // + (p.deployed ? '' : ' · 未部署')
   })));
   options('editPolicy', policies.map(p => p.name));
   $('policyCatalog').innerHTML = policies.map(p => `<span>${esc(p.name)} · ${p.deployed ? '可用' : '未部署'}</span>`).join('');
@@ -885,8 +918,17 @@ $('manualForm').onsubmit = guarded(async () => {
 });
 
 $('controlForm').onsubmit = guarded(async () => {
+  if (!state) return notice('正在读取空调控制状态，请稍后再试。', true);
+  if (state.ac_mode !== 'cx_ir001' && (state.control_enabled === false || state.cx_ir001?.enabled === true)) {
+    return notice('当前模式不支持自动控制策略。', true);
+  }
+  const policy = $('controlPolicy').value;
+  if (!policy) return notice('请选择控制策略。', true);
+  if (catalog?.policies.find(item => item.name === policy)?.deployed === false) {
+    return notice('该策略尚未部署，请先在策略管理页部署。', true);
+  }
   await api('/control', {
-    policy: $('controlPolicy').value,
+    policy,
     parameters: JSON.parse($('controlParams').value),
     automatic: $('automatic').checked
   });
@@ -897,10 +939,9 @@ $('controlForm').onsubmit = guarded(async () => {
 $('intervalForm').onsubmit = guarded(async () => {
   const intervals = {
     sampling_interval: Number($('samplingInterval').value),
-    control_interval: Number($('controlInterval').value)
+    control_interval: Number($('controlInterval').value),
+    web_poll_interval: Number($('webPollInterval').value)
   };
-  const webPollInput = $('webPollInterval');
-  if (!webPollInput.disabled) intervals.web_poll_interval = Number(webPollInput.value);
   const saved = await api('/intervals', intervals);
   if (Number.isFinite(saved.web_poll_interval)) setStatusPolling(saved.web_poll_interval);
   notice('周期已更新');
@@ -978,7 +1019,12 @@ $('deactivatePolicy').onclick = guarded(async () => {
 });
 
 const dataPalette = ['#6ae5c1', '#5aa9ff', '#f5c85f', '#ff9d6e', '#b18cff', '#9ae66e', '#ef4444', '#18c4d8'];
+const co2Series = [
+  ['sensor:DEV_28:co2:DEV_28', 'energy:lab.co2_ppm'],
+  ['sensor:DEV_29:co2:DEV_29', 'energy:lab.co2_outdoor_ppm'],
+];
 let dataCatalog = null;
+let dataCatalogSegment = null;
 let dataSelection = new Set();
 let dataChartInstances = [];
 let dataLastResponse = null;
@@ -988,6 +1034,22 @@ let dataActiveRange = '1h';
 
 function dataKey(point) {
   return `sensor:${point.sensor_id || point.sensorId}:${point.measurement}:${point.column}`;
+}
+
+function co2SeriesAliases() {
+  const items = new Map(dataCatalog.groups.flatMap(group => group.series.map(item => [item.key, item])));
+  const hardware = $('dataSource').value === 'hardware';
+  const aliases = new Map();
+  for (const [measured, aggregate] of co2Series) {
+    if (items.has(measured) && items.has(aggregate)) {
+      if (hardware && items.get(measured).binding_status === 'ready') {
+        aliases.set(aggregate, measured);
+      } else {
+        aliases.set(measured, aggregate);
+      }
+    }
+  }
+  return aliases;
 }
 
 function localInputValue(date) {
@@ -1026,12 +1088,28 @@ function dataQueryRange() {
 }
 
 async function loadDataCatalog() {
-  dataCatalog = await api('/catalog');
+  const segment = $('dataSegment').value;
+  const params = new URLSearchParams();
+  if (segment) params.set('segment_id', segment);
+  const nextCatalog = await api('/catalog' + (segment ? '?' + params : ''));
+  if ($('dataSegment').value !== segment) return false;
+  const previous = (dataCatalog?.groups || []).flatMap(group => group.series)
+    .filter(item => dataSelection.has(item.key) && item.sensor_id);
+  const available = nextCatalog.groups.flatMap(group => group.series);
+  dataSelection = new Set(available.filter(item => dataSelection.has(item.key) ||
+    previous.some(prior => prior.sensor_id === item.sensor_id && prior.measurement === item.measurement)
+  ).map(item => item.key));
+  dataCatalog = nextCatalog;
+  dataCatalogSegment = segment;
+  if (nextCatalog.source) $('dataSource').value = nextCatalog.source;
   if (!dataSelection.size) {
+    const co2Defaults = co2Series.map(([measured, aggregate]) => nextCatalog.source === 'hardware' &&
+      available.some(item => item.key === measured && item.binding_status === 'ready')
+      ? measured : aggregate);
     const defaults = new Set([
       'sensor:DEV_19:temperature:DEV_19',
       'sensor:DEV_19:humidity:DEV_19',
-      'energy:lab.co2_ppm',
+      ...co2Defaults,
       'energy:lab.illuminance_lux',
       'energy:pv.power_w',
       'energy:battery.soc_pct',
@@ -1056,6 +1134,7 @@ async function loadDataCatalog() {
     }
   }
   renderDataGroups();
+  return true;
 }
 
 function renderDataGroups() {
@@ -1065,17 +1144,28 @@ function renderDataGroups() {
     host.innerHTML = '<p class="muted">正在加载测点目录…</p>';
     return;
   }
+  const aliases = co2SeriesAliases();
+  dataSelection = new Set([...dataSelection].map(key => aliases.get(key) || key));
   host.innerHTML = dataCatalog.groups.map(group => {
     const items = group.series.filter(item =>
-      !search || `${item.label} ${item.key} ${item.unit}`.toLowerCase().includes(search)
+      !aliases.has(item.key) &&
+      (!search || `${item.label} ${item.key} ${item.unit} ${item.slave_id ?? ''}`.toLowerCase().includes(search))
+    ).sort((a, b) =>
+      Number(b.measurement === 'co2' && b.binding_status === 'ready') -
+      Number(a.measurement === 'co2' && a.binding_status === 'ready')
     );
     if (!items.length) return '';
-    return `<section><h3>${esc(group.label)}</h3>${items.map(item => `
+    return `<section><h3>${esc(group.label)}</h3>${items.map(item => {
+      const identity = item.slave_id == null ? '' :
+        `${item.sensor_id} · 地址 ${item.slave_id}${item.channel ? ' · CH' + item.channel : ''}`;
+      const pending = item.binding_status === 'protocol_pending' ? ' · 协议待补充' : '';
+      return `
       <label class="data-series-item">
         <input type="checkbox" data-series-key="${esc(item.key)}" ${dataSelection.has(item.key) ? 'checked' : ''}>
-        <span>${esc(item.label)}</span>
+        <span>${esc(item.label)}${identity ? `<br><small>${esc(identity + pending)}</small>` : ''}</span>
         <span class="unit">${esc(item.unit)}</span>
-      </label>`).join('')}</section>`;
+      </label>`;
+    }).join('')}</section>`;
   }).join('');
 }
 
@@ -1135,7 +1225,7 @@ function renderDataCharts(result) {
           const time = new Date(params[0].value[0]).toLocaleString('zh-CN', {timeZone: 'Asia/Shanghai', hour12: false});
           return `${time}<br>${params.map(param => {
             const q = quality.get(param.seriesName)?.get(param.value[0]);
-            return `${param.marker}${param.seriesName}: ${formatDataValue(param.value[1], unit)}${q ? ` · ${q}` : ''}`;
+            return `${param.marker}${esc(param.seriesName)}: ${esc(formatDataValue(param.value[1], unit))}${q ? ` · ${esc(q)}` : ''}`;
           }).join('<br>')}`;
         },
       },
@@ -1195,9 +1285,12 @@ function renderDataTable(result) {
 }
 
 async function refreshData() {
-  if (!dataCatalog) await loadDataCatalog();
+  const request = ++dataRequestId;
+  if ((!dataCatalog || dataCatalogSegment !== $('dataSegment').value) && !await loadDataCatalog()) return;
+  if (request !== dataRequestId) return;
   if (dataActiveRange !== 'custom') setDataRange(dataActiveRange);
-  const keys = [...dataSelection];
+  const aliases = co2SeriesAliases();
+  const keys = [...new Set([...dataSelection].map(key => aliases.get(key) || key))];
   if (!keys.length) {
     destroyDataCharts();
     $('dataCharts').innerHTML = '<p class="data-chart-empty">请选择左侧测点。</p>';
@@ -1205,9 +1298,9 @@ async function refreshData() {
     $('dataStatus').textContent = '未选择测点';
     return;
   }
-  const request = ++dataRequestId;
   const {from, to} = dataQueryRange();
   const query = new URLSearchParams({from: from.toISOString(), to: to.toISOString(), series: keys.join(',')});
+  query.set('source', $('dataSource').value);
   if ($('dataSegment').value) query.set('segment_id', $('dataSegment').value);
   $('dataStatus').textContent = '正在查询数据库…';
   try {
@@ -1217,7 +1310,7 @@ async function refreshData() {
     renderDataCharts(result);
     renderDataTable(result);
     const count = result.series.reduce((sum, item) => sum + item.points.length, 0);
-    $('dataStatus').textContent = `显示 ${result.series.length} 条曲线，${count} 个数据点`;
+    $('dataStatus').textContent = count ? `显示 ${result.series.length} 条曲线，${count} 个数据点` : '当前范围没有采样记录';
     $('dataUpdated').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', {hour12: false})}`;
   } catch (error) {
     if (request !== dataRequestId) return;
@@ -1227,7 +1320,6 @@ async function refreshData() {
 
 async function openDataPage() {
   await refreshSegments();
-  if (!dataCatalog) await loadDataCatalog();
   if (!$('dataFrom').value || !$('dataTo').value) setDataRange('1h');
   await refreshData();
 }
@@ -1243,10 +1335,14 @@ async function showPointHistory(point) {
   const key = dataKey(point);
   await navigateToData();
   await refreshSegments();
-  if (!dataCatalog) await loadDataCatalog();
+  $('dataSegment').value = '';
+  if ((!dataCatalog || dataCatalogSegment !== '') && !await loadDataCatalog()) return;
+  const source = point.fallback ? dataCatalog.source : point.source;
+  if (source) $('dataSource').value = source;
   const exists = dataCatalog.groups.some(group => group.series.some(item => item.key === key));
   if (!exists) {
     notice('该测点暂无历史数据接口');
+    return;
     return;
   }
   dataSelection = new Set([key]);
@@ -1276,7 +1372,21 @@ $('dataTo').addEventListener('change', () => {
 });
 $('dataApply').onclick = guarded(refreshData);
 $('dataRefresh').onclick = guarded(refreshData);
-$('dataSegment').addEventListener('change', guarded(refreshData));
+$('dataSource').addEventListener('change', guarded(async () => {
+  renderDataGroups();
+  await refreshData();
+}));
+$('dataSegment').addEventListener('change', guarded(async () => {
+  ++dataRequestId;
+  if (!await loadDataCatalog()) return;
+  const segment = dataCatalog.segment;
+  if (segment?.started_at) {
+    setDataRange('custom', new Date(segment.started_at), segment.ended_at ? new Date(segment.ended_at) : new Date());
+  } else {
+    setDataRange('1h');
+  }
+  await refreshData();
+}));
 $('dataSearch').addEventListener('input', renderDataGroups);
 $('dataGroups').addEventListener('change', event => {
   const input = event.target.closest('[data-series-key]');
@@ -1294,7 +1404,7 @@ $('dataLive').addEventListener('change', () => {
   }
 });
 $('dataExport').onclick = guarded(async () => {
-  if (!dataLastResponse) await refreshData();
+  await refreshData();
   if (!dataLastResponse) return;
   const rows = [];
   for (const item of dataLastResponse.series) {
@@ -1306,10 +1416,11 @@ $('dataExport').onclick = guarded(async () => {
         value: point.v == null ? '' : point.v,
         unit: item.unit,
         quality: point.q || '',
+        source: dataLastResponse.source || '',
       });
     }
   }
-  const columns = ['timestamp', 'series', 'key', 'value', 'unit', 'quality'];
+  const columns = ['timestamp', 'series', 'key', 'value', 'unit', 'quality', 'source'];
   const csv = [columns.join(',')].concat(rows.map(row =>
     columns.map(column => `"${String(row[column] ?? '').replaceAll('"', '""')}"`).join(',')
   )).join('\n');
@@ -1355,21 +1466,56 @@ start().catch(error => {
 
 // CX-IR001: explicit button clicks only; polling never touches the serial port.
 let cxBusy = false;
+let cxNextTemperatureAt = 0;
 
 function renderCx(s) {
   const cx = s.cx_ir001 || {},
     enabled = cx.enabled === true;
-  $('cxControl').hidden = !enabled;
-  $('manualForm').hidden = enabled;
-  for (const el of $('controlForm').querySelectorAll('input,select,textarea,button')) el.disabled = enabled;
-  if (!enabled) return;
+  const useCxPanel = s.ac_mode === 'cx_ir001' || enabled || s.control_enabled === false;
+  const panel = $('cxControl');
+  panel.hidden = !useCxPanel;
+  $('manualForm').hidden = useCxPanel;
+
+  const strategyRange = $('strategyActionRange');
+  if (strategyRange) strategyRange.hidden = s.ac_mode !== 'cx_ir001';
+
+  if (strategyRange && !strategyRange.hidden) {
+    const fanLabels = {
+      strong: '强劲',
+      auto: '自动',
+      quiet: '静音',
+    };
+
+    const temperatures = s.actions.temperatures.join('、');
+    const fans = s.actions.fans
+      .map(fan => fanLabels[fan] || (/^[1-5]$/.test(fan) ? `${fan} 档` : fan))
+      .join('、');
+
+    strategyRange.textContent = `策略可用温度 ${temperatures} °C；风速 ${fans}`;
+  }
+  // const hint = $('manualControlHint');
+  // const message = enabled
+  //   ? '设备指令控制已启用。'
+  //   : useCxPanel
+  //     ? '设备指令控制未启用，需确认控制器的串口、波特率和站号后才能启用。'
+  //     : '停用自动调度，指令仍须通过独立安全检查。';
+  // if (hint.textContent !== message) hint.textContent = message;
+  // if (!enabled && s.control_enabled === false && s.ac_mode !== 'cx_ir001') {
+  //   $('controlStatus').textContent = '实测监测模式 · 空调控制已禁用';
+  // }
+  if (!panel.hidden && !$('cxTemp').options.length) {
+    options('cxTemp', cx.temperatures || s.actions.temperatures, 24);
+  }
+  if (!enabled || s.ac_mode === 'cx_ir001') {
+    if (enabled && cx.last_command && !cxBusy) showCxResult(cx.last_command);
+    return;
+  }
   $('controlStatus').innerHTML = `
   <dd class="control-status-message">
     真实空调：仅手动按钮控制。自动策略未接入。
   </dd>
 `;
   $('cxTarget').textContent = ``;
-  if (!$('cxTemp').options.length) options('cxTemp', cx.temperatures || s.actions.temperatures, 24);
   if (cx.last_command && !cxBusy) showCxResult(cx.last_command);
 }
 
@@ -1387,20 +1533,17 @@ function showCxResult(r) {
   const details = steps.length ? steps.map(step => `命令：${step.command} = ${step.value}` + `\n结果：${step.communication_success ? '已应答' : '未确认'}` + `\nTX: ${step.tx || ''}\nRX: ${step.rx || ''}`).join('\n\n') : `命令：${r.command} = ${r.value}\nTX: ${r.tx}\nRX: ${r.rx}`;
   $('cxResult').textContent = message + '\n\n' + details;
 }
-for (const button of document.querySelectorAll('[data-cx]')) button.onclick = guarded(async () => {
-  if (cxBusy) return;
-  const command = button.dataset.cx;
-  const ids = {
-    temp: 'cxTemp',
-    fan: 'cxFan',
-    mode: 'cxMode',
-    light: 'cxLight'
-  };
-  let value = command === 'power' ? button.dataset.value : $(ids[command]).value;
-  if (command === 'temp') value = Number(value);
-  cxBusy = true;
-  for (const b of document.querySelectorAll('[data-cx]')) b.disabled = true;
-  $('cxResult').textContent = '正在发送，请勿重复操作…';
+function showCxTemperatureQueue(message = '') {
+  const status = $('cxTemperatureQueueStatus');
+  if (!status) return;
+  status.textContent = message || (cxTemperatureQueue.length
+    ? `排队中的调温指令：${cxTemperatureQueue.length} 条`
+    : '');
+  status.hidden = !status.textContent;
+}
+
+async function sendCxCommand(command, value) {
+  $('cxResult').textContent = command === 'temp' ? `正在发送 ${value} °C…` : '正在发送，请勿重复操作…';
   try {
     const r = await api('/ac/manual', {
       command,
@@ -1412,7 +1555,89 @@ for (const button of document.querySelectorAll('[data-cx]')) button.onclick = gu
     $('cxResult').textContent = '请求未完成：' + e.message + '；若已发送，请先检查空调状态，不要立即重试。';
     throw e;
   } finally {
-    cxBusy = false;
-    for (const b of document.querySelectorAll('[data-cx]')) b.disabled = false;
+    const interval = state?.cx_ir001?.min_action_interval;
+    cxNextTemperatureAt = performance.now() + 1000 * (Number.isFinite(interval) ? interval : 3);
   }
+}
+
+async function drainCxTemperatureQueue() {
+  if (cxBusy || !cxTemperatureQueue.length) return;
+  cxBusy = true;
+  try {
+    while (cxTemperatureQueue.length) {
+      const wait = cxNextTemperatureAt - performance.now();
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve, Math.ceil(wait)));
+      if (!cxTemperatureQueue.length) break;
+      if (!currentUser || state?.cx_ir001?.enabled !== true) {
+        cxTemperatureQueue.length = 0;
+        showCxTemperatureQueue('登录或控制状态已变化，待发送指令已取消。');
+        return;
+      }
+      const value = cxTemperatureQueue.shift();
+      showCxTemperatureQueue();
+      await sendCxCommand('temp', value);
+    }
+  } catch (error) {
+    if (cxTemperatureQueue.length) {
+      cxTemperatureQueue.length = 0;
+      showCxTemperatureQueue('请求中断，剩余调温指令已取消。');
+    }
+    throw error;
+  } finally {
+    cxBusy = false;
+  }
+}
+
+for (const button of document.querySelectorAll('[data-cx]')) button.onclick = guarded(async () => {
+  if (state?.cx_ir001?.enabled !== true) {
+    $('cxResult').textContent = state
+      ? '设备指令控制未启用，确认控制器的串口、波特率和站号后才能发送指令。'
+      : '正在读取空调控制状态，请稍后再试。';
+    return;
+  }
+  const command = button.dataset.cx;
+  if (command === 'temp') {
+    cxTemperatureQueue.push(Number($('cxTemp').value));
+    showCxTemperatureQueue();
+    await drainCxTemperatureQueue();
+    return;
+  }
+  if (cxBusy) return;
+  const ids = {fan: 'cxFan', mode: 'cxMode', light: 'cxLight'};
+  const value = command === 'power' ? button.dataset.value : $(ids[command]).value;
+  cxBusy = true;
+  try {
+    await sendCxCommand(command, value);
+  } catch (error) {
+    if (cxTemperatureQueue.length) {
+      cxTemperatureQueue.length = 0;
+      showCxTemperatureQueue('请求中断，待发送的调温指令已取消。');
+    }
+    throw error;
+  } finally {
+    cxBusy = false;
+  }
+  await drainCxTemperatureQueue();
+});
+
+
+// 同步更新侧边栏按钮图标
+
+const sidebarToggle = $('sidebarToggle');
+const sidebar = $('sidebar');
+
+sidebarToggle.addEventListener('click', () => {
+  const collapsed = $('shell').classList.toggle('sidebar-collapsed');
+  const label = collapsed ? '展开侧边栏' : '收起侧边栏';
+
+  sidebar.inert = collapsed;
+  // sidebarToggle.textContent = collapsed ? '☰' : '×';
+  sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+  sidebarToggle.setAttribute('aria-label', label);
+  sidebarToggle.title = label;
+
+  requestAnimationFrame(() => {
+    window.dispatchEvent(new Event('resize'));
+    dataChartInstances.forEach(chart => chart.resize());
+  });
 });

@@ -35,12 +35,12 @@ def main():
     cfg['safety'].update(min_action_interval=.05,min_on_off_interval=.05,stale_seconds=3)
     runtime=ROOT/'runtime';runtime.mkdir(exist_ok=True)
     cfg_path=runtime/'e2e_settings.json';cfg_path.write_text(json.dumps(cfg),encoding='utf-8')
-    token,password=secrets.token_urlsafe(32),secrets.token_urlsafe(24)
+    token,password=secrets.token_urlsafe(32),'admin'
     db_path=runtime/'e2e_platform.db'
     for suffix in ('','-wal','-shm'):
         try: (Path(str(db_path)+suffix)).unlink()
         except FileNotFoundError: pass
-    env=os.environ.copy();env.update(PLAYGROUND_API_TOKEN=token,PLAYGROUND_WEB_PASSWORD=password,PLAYGROUND_CONFIG='runtime/e2e_settings.json',PLAYGROUND_DB_PATH=str(db_path),PYTHONUNBUFFERED='1')
+    env=os.environ.copy();env.update(PLAYGROUND_API_TOKEN=token,PLAYGROUND_CONFIG='runtime/e2e_settings.json',PLAYGROUND_DB_PATH=str(db_path),PYTHONUNBUFFERED='1')
     auth_dir=Path(tempfile.mkdtemp(prefix='e2e-auth-',dir=runtime))
     env['PLAYGROUND_USER_STORE']=str((auth_dir/'users.json').relative_to(ROOT))
     log_path=runtime/'e2e_process.log'
@@ -69,7 +69,7 @@ def main():
             time.sleep(.5)
             status=call('/status');run=status['run']
             if cfg['sensors']['profile']=='site':
-                check('Site registry exposes 51 points; 37 configured readings are simulated',len(status['points'])==51 and sum(p['quality']=='ok' for p in status['points'])==37)
+                check('Site registry exposes 57 points; 37 configured readings are simulated',len(status['points'])==57 and sum(p['quality']=='ok' for p in status['points'])==37)
                 check('Preset PT100 channels produce values; unknown protocols remain empty',all(p['value'] is not None for p in status['points'] if p['sensor_id'].startswith('PT_')) and all(p['value'] is None for p in status['points'] if p['binding_status']=='protocol_pending'))
                 point_history=call('/history?file=readings.csv&sensor_id=DEV_19&measurement=temperature&column=DEV_19&limit=10')['rows']
                 check('Point history filters identity and measurement before limiting',bool(point_history) and all(r['SensorID']=='DEV_19' and r['Measurement']=='temperature' for r in point_history))

@@ -41,7 +41,7 @@ async function main() {
   for (const badHash of ["'unsafe-inline'",'sha256-not-a-hash',"sha256-'+anything"]) assert.throws(()=>contentSecurityPolicy({trusted_proxy_origins:[origin],trusted_proxy_script_hashes:[badHash]}));
   check('Malformed fingerprints and CSP directive injection rejected',true);
   check('Default CSP remains strict when no proxy fingerprints configured',contentSecurityPolicy({}).includes("script-src 'self';"));
-  const token=crypto.randomBytes(24).toString('hex'), password=crypto.randomBytes(24).toString('hex');
+  const token=crypto.randomBytes(24).toString('hex'), password='admin';
   const api=http.createServer((req,res)=>{
     if(req.headers.authorization!=='Bearer '+token) {res.writeHead(401);res.end();return;}
     if(req.url.startsWith('/download')) {res.writeHead(200,{'Content-Type':'text/csv'});res.end('action_id,T_set\nsimulated,24\n');return;}
@@ -58,7 +58,7 @@ async function main() {
     cfg.api={host:'127.0.0.1',port:apiPort};
     cfg.web={...cfg.web,host:'127.0.0.1',port,trusted_proxy_origins:[origin]};
     fs.writeFileSync(configFile,JSON.stringify(cfg));
-    child=spawn(process.execPath,[path.join(__dirname,'server.js')],{cwd:root,env:{...process.env,PLAYGROUND_CONFIG:path.relative(root,configFile),PLAYGROUND_API_TOKEN:token,PLAYGROUND_WEB_PASSWORD:password,PLAYGROUND_USER_STORE:path.relative(root,path.join(folder,'users.json'))},windowsHide:true,stdio:'pipe'});
+    child=spawn(process.execPath,[path.join(__dirname,'server.js')],{cwd:root,env:{...process.env,PLAYGROUND_CONFIG:path.relative(root,configFile),PLAYGROUND_API_TOKEN:token,PLAYGROUND_USER_STORE:path.relative(root,path.join(folder,'users.json'))},windowsHide:true,stdio:'pipe'});
     let childLog='';child.stderr.on('data',b=>childLog+=b);
     for(let i=0;i<100;i++) {
       try {const r=await fetch(`http://127.0.0.1:${port}/`); if(r.ok)break;} catch {}
@@ -163,7 +163,7 @@ async function main() {
     check('Restart clears old login sessions',(await request(prefix+'api/session')).status===401);cookie='';
     check('Changed/reset member password survives Node restart',(await request(loginPath,{data:{username:'WU Yihui',password:resetData.temporary_password}})).status===200);
     check('Unchanged initial password survives restart',(await request(loginPath,{data:{username:'SUN Yuhan',password:'SYHSYH'}})).status===200);
-    check('Stored admin password survives a different startup environment',(await request(loginPath,{data:{username:'admin',password}})).status===200);
+    check('Fixed admin password survives a different startup environment',(await request(loginPath,{data:{username:'admin',password}})).status===200);
     check('Audit records individual actors',fs.readFileSync(path.join(folder,'auth_events.jsonl'),'utf8').includes('YANG Yu'));
     fs.writeFileSync(path.join(root,'runtime','web_proxy_report.json'),JSON.stringify({passed:checks.length,checks,scope:'Local proxy emulation only; real school gateway not yet verified'},null,2));
     console.log(`${checks.length} proxy checks passed.`);

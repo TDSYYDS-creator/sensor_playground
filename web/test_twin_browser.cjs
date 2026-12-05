@@ -55,7 +55,7 @@ const {contentSecurityPolicy}=require('./security');
   assert.equal(await page.locator('.twin-sensor[data-category="battery"]').count(),1);
   assert.equal(await page.locator('.twin-sensor[data-category="pv"]').count(),1);
   assert.equal(await page.locator('.twin-sensor[data-category="bike"]').count(),1);
-  assert.equal(await page.locator('#deviceRows tr').count(),51);
+  assert.equal(await page.locator('#deviceRows tr').count(),57);
   assert.doesNotMatch(await page.locator('#deviceRows').textContent(),/通道待绑定/);
   assert.match(await page.locator('#connection').textContent(),/观测正常/);
   const allCards = page.locator('#twinAllCards');

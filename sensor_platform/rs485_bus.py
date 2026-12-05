@@ -55,3 +55,26 @@ class BusDevice(Controller):
     def close(self):
         # A logical device must not close the other device's shared serial port.
         pass
+
+
+class CollectorBusDevice(Controller):
+    """Run CX requests on the collector's existing serial connection."""
+
+    def __init__(self, collector, address, timeout):
+        self.collector = collector
+        self.address = address
+        self.timeout = timeout
+        self.last_tx = self.last_rx = b""
+
+    def _exchange(self, function, register, value):
+        self.last_tx = self.last_rx = b""
+        with self.collector.borrow_serial(self.timeout) as serial:
+            self.ser = serial
+            try:
+                return super()._exchange(function, register, value)
+            finally:
+                self.ser = None
+
+    def close(self):
+        # The collector is the serial port owner.
+        pass

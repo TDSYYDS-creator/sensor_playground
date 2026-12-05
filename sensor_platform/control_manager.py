@@ -30,8 +30,11 @@ class ControlManager:
                 if self.current==action and not self.uncertain:
                     row["execution_status"]="held"
                 else:
-                    code,reg=self.driver.mapping.resolve(action)
-                    row.update(infrared_code_id=code,register_address=hex(reg),sent_timestamp=utcnow().isoformat())
+                    mapping = getattr(self.driver, "mapping", None)
+                    if mapping is not None:
+                        code, reg = mapping.resolve(action)
+                        row.update(infrared_code_id=code, register_address=hex(reg))
+                    row["sent_timestamp"] = utcnow().isoformat()
                     self.driver.send(action)
                     row.update(communication_success=True,acknowledged_timestamp=utcnow().isoformat())
                     if self.environment is not None:
@@ -99,9 +102,7 @@ class ControlManager:
 
     def manual(self,action,observation):
         with self.lock:
-            self.manual_override=True
-            self.automatic=False
-            self.logger.event("manual_takeover")
+            self.manual_takeover()
             protective,reason=self.safety.protective_action(observation)
             if protective is not None:
                 rejected=self.logger.action({"requested_timestamp":utcnow().isoformat(),**asdict(Action.parse(action)),"control_policy":self.policies.selected,"policy_version":self.policies.version,"control_source":"web_manual","communication_success":False,"execution_verified":False,"execution_status":"rejected","error":reason})
@@ -111,3 +112,9 @@ class ControlManager:
             if result["execution_status"] in ("held","simulated_verified","assumed_executed"):
                 self.pending_fallback=False
             return result
+
+    def manual_takeover(self):
+        with self.lock:
+            self.manual_override = True
+            self.automatic = False
+            self.logger.event("manual_takeover")

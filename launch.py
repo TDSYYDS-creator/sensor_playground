@@ -1,4 +1,4 @@
-"""One foreground owner starts and stops Python and Node; never opens serial by default."""
+"""Start and supervise the platform API, dashboard, and configured telemetry receiver."""
 import argparse
 import json
 import os
@@ -164,6 +164,19 @@ def check_web_port(host, port):
         except OSError as exc:
             raise RuntimeError(f'Dashboard port {host}:{port} is unavailable. Stop the previous platform or change web.port. ({exc})') from exc
 
+def start_server_receiver(cfg, log, job, env):
+    receiver = cfg["server_receiver"]
+    command = [
+        sys.executable, "-m", "Servers.receiver",
+        "--bind", receiver["bind"], "--port", str(receiver["port"]),
+        "--allow-source", receiver["allowed_source"],
+        "--max-age", str(cfg["safety"]["stale_seconds"]),
+    ]
+    child = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    job.assign(child)
+    return child
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--config",default="configs/settings.json")
@@ -173,24 +186,20 @@ def main():
     user_store=ROOT/os.environ.get("PLAYGROUND_USER_STORE",cfg["web"].get("user_store","data/auth/users.json"))
     user_store=user_store.resolve()
     if not user_store.is_relative_to(ROOT):raise SystemExit("User database must remain inside project")
-    existing_admin=False
-    if user_store.is_file():
-        database=json.loads(user_store.read_text(encoding="utf-8"))
-        existing_admin=any(u.get("username","").lower()=="admin" for u in database.get("users",[]))
     node=resolve_node()
     runtime=ROOT/"runtime"; runtime.mkdir(exist_ok=True)
     lock_path=runtime/"launcher.lock"
     lock=acquire_launcher_lock(lock_path)
     token=secrets.token_urlsafe(32)
-    password=os.environ.get("PLAYGROUND_WEB_PASSWORD") or secrets.token_urlsafe(18)
-    if not existing_admin and len(password)<16:
-        lock.close(); raise SystemExit("Login password must be at least 16 characters")
     instance=secrets.token_hex(12)  # Public process identity, separate from authentication secrets.
-    env=os.environ.copy(); env.update(PLAYGROUND_API_TOKEN=token,PLAYGROUND_WEB_PASSWORD=password,PLAYGROUND_CONFIG=args.config,PLAYGROUND_INSTANCE_ID=instance,PYTHONUNBUFFERED="1")
+    env=os.environ.copy(); env.update(PLAYGROUND_API_TOKEN=token,PLAYGROUND_CONFIG=args.config,PLAYGROUND_INSTANCE_ID=instance,PYTHONUNBUFFERED="1")
     children=[]
     job=ChildJob()
     session=runtime/"session.json"
     web_log=None
+    receiver_log = None
+    receiver = None
+    receiver_retry_at = 0
     web_log_path=ROOT/'logs'/'dashboard.log'
     try:
         check_web_port(cfg['web']['host'],cfg['web']['port'])
@@ -222,26 +231,43 @@ def main():
                 time.sleep(.1)
             except OSError:time.sleep(.1)
         if not web_ready:raise RuntimeError("Dashboard readiness timed out")
+        if cfg.get("server_receiver"):
+            receiver_log = (ROOT / "logs" / "server-receiver.log").open("ab", buffering=0)
         session.write_text(json.dumps({"api_port":cfg["api"]["port"],"api_host":cfg["api"]["host"],"token":token,"launcher_pid":os.getpid()}),encoding="utf-8")
         web_host=cfg["web"]["host"]
         display_host="127.0.0.1" if web_host in ("0.0.0.0","::") else web_host
         print(f'\nDashboard: http://{display_host}:{cfg["web"]["port"]}',flush=True)
-        if existing_admin:
-            print('Existing accounts and passwords retained. admin uses its saved password.',flush=True)
-        else:
-            print(f'Initial administrator: admin\nInitial administrator password: {password}',flush=True)
         print('9 named members can sign in; initial passwords are repeated name initials.\nCtrl+C or stop.ps1 to stop the entire platform.\n',flush=True)
         if web_host in ("0.0.0.0","::"):
             print(f'LAN access enabled: use this computer\'s campus IPv4 address with port {cfg["web"]["port"]}.',flush=True)
         start=time.monotonic()
         while all(c.poll() is None for c in children):
             if args.duration and time.monotonic()-start>=args.duration: break
+            if receiver_log is not None:
+                if receiver is not None and receiver.poll() is not None:
+                    print(f"Server receiver exited ({receiver.returncode}); retrying in 5 seconds.", file=sys.stderr)
+                    receiver = None
+                    receiver_retry_at = time.monotonic() + 5
+                if receiver is None and time.monotonic() >= receiver_retry_at:
+                    try:
+                        receiver = start_server_receiver(cfg, receiver_log, job, env)
+                    except OSError as exc:
+                        print(f"Could not start server receiver: {exc}", file=sys.stderr)
+                        receiver_retry_at = time.monotonic() + 5
             time.sleep(.25)
         for name,child in [('Python service',service),('Dashboard',web)]:
             if child.poll() is not None and child.returncode != 0:
                 raise RuntimeError(f'{name} exited with code {child.returncode}; see {web_log_path if name=="Dashboard" else ROOT/"logs"/"platform.log"}')
     except KeyboardInterrupt: pass
     finally:
+        if receiver is not None and receiver.poll() is None:
+            receiver.terminate()
+            try:
+                receiver.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                receiver.kill()
+        if receiver_log is not None:
+            receiver_log.close()
         if children:
             try:
                 request=Request(f'http://{cfg["api"]["host"]}:{cfg["api"]["port"]}/shutdown',data=b'{}',headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})

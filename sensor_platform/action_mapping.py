@@ -3,6 +3,9 @@ from dataclasses import asdict, dataclass
 import json
 import math
 from sensor_platform.platform_config import local_path
+from dataclasses import asdict, dataclass, replace
+from sensor_platform.ac_control.cx_ir001 import FAN_CHANNELS, fan_key
+
 
 @dataclass(frozen=True)
 class Action:
@@ -24,17 +27,67 @@ class Action:
             raise ValueError("Only deployed cooling actions are supported")
         return cls(**value)
 
-class ActionMapping:
+class ActionSpace:
     def __init__(self, cfg):
+        actions = cfg["actions"]
+        self.temperatures = actions["temperatures"]
+        self.fans = actions["fans"]
+        self.cx_mode = cfg["ac_mode"] == "cx_ir001"
+        self.fan_aliases = {}
+
+        if not self.temperatures or not self.fans:
+            raise ValueError("温度和风速范围不能为空")
+        if (len(set(self.temperatures)) != len(self.temperatures)
+                or len(set(self.fans)) != len(self.fans)):
+            raise ValueError("温度或风速档位重复")
+
+        if any(
+            type(t) not in (int, float)
+            or not math.isfinite(t)
+            or not actions["theoretical_min"] <= t <= actions["theoretical_max"]
+            for t in self.temperatures
+        ):
+            raise ValueError("温度超出配置范围")
+
+        legacy_fans = {"Low", "Medium", "High", "Auto"}
+        supported_fans = legacy_fans
+        if self.cx_mode:
+            supported_fans = legacy_fans | set(FAN_CHANNELS)
+            self.fan_aliases = {
+                name: fan_key(channel)
+                for name, channel in cfg.get("cx_ir001", {}).get("fan_levels", {}).items()
+            }
+
+        if any(fan not in supported_fans for fan in self.fans):
+            raise ValueError("不支持的风速档位")
+
+    def normalize_fan(self, fan):
+        if fan in self.fans:
+            return fan
+        return self.fan_aliases.get(fan, fan)
+
+    def validate(self, action):
+        action = Action.parse(action)
+        fan = self.normalize_fan(action.fan_level)
+        if action.T_set not in self.temperatures or fan not in self.fans:
+            raise ValueError("策略输出的温度或风速超出允许范围")
+        return replace(action, fan_level=fan)
+
+    def nearest(self, temperature, fan="Medium", on=True):
+        fan = self.normalize_fan(fan)
+        if fan not in self.fans:
+            if self.cx_mode:
+                raise ValueError(f"未配置策略风速档位：{fan}")
+            fan = self.fans[-1]
+
+        nearest_temp = min(self.temperatures, key=lambda t: abs(t - temperature))
+        return Action(nearest_temp, fan, on)
+
+
+class ActionMapping(ActionSpace):
+    def __init__(self, cfg):
+        super().__init__(cfg)
         self.profile = json.loads(local_path(cfg["ac"]["firmware"]).read_text(encoding="utf-8"))
-        self.temperatures = cfg["actions"]["temperatures"]
-        self.fans = cfg["actions"]["fans"]
-        if not self.temperatures or not self.fans or len(set(self.temperatures)) != len(self.temperatures) or len(set(self.fans)) != len(self.fans):
-            raise ValueError("Empty or duplicate action dimensions")
-        if any(type(t) not in (int,float) or not math.isfinite(t) or not cfg["actions"]["theoretical_min"] <= t <= cfg["actions"]["theoretical_max"] for t in self.temperatures):
-            raise ValueError("Temperature outside theoretical range")
-        if any(f not in ("Low", "Medium", "High", "Auto") for f in self.fans):
-            raise ValueError("Unknown fan level")
         registers = self.profile["custom_registers"]
         if len(self.temperatures) * len(self.fans) > len(registers):
             raise ValueError("IR code capacity insufficient for action space")
@@ -48,13 +101,8 @@ class ActionMapping:
                 self.table[(t, fan)] = (index + 1, registers[index])
 
     def resolve(self, action):
-        action = Action.parse(action)
-        if (action.T_set, action.fan_level) not in self.table:
-            raise ValueError("Action outside configured discrete space")
+        action = self.validate(action)
         return self.table[(action.T_set, action.fan_level)] if action.ac_on else (None, self.profile["off"])
-
-    def nearest(self, temperature, fan="Medium", on=True):
-        return Action(min(self.temperatures, key=lambda t: abs(t-temperature)), fan if fan in self.fans else self.fans[-1], on)
 
     def reverse(self, address):
         for (t, f), (_, reg) in self.table.items():

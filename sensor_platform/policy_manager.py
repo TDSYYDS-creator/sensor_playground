@@ -15,7 +15,13 @@ from sensor_platform.platform_config import ROOT, utcnow
 from sensor_platform.policy_worker import validate
 from sensor_platform.room_environment import RoomEnvironment
 
-BUILTINS={"Manual":ManualController,"RBC":RBCController,"PID":PIDController,"MPC":MPCController,"DRL":DRLController}
+BUILTINS={
+    # "Manual":ManualController,
+    "RBC":RBCController,
+    "PID":PIDController,
+    "MPC":MPCController,
+    "DRL":DRLController
+}
 TEMPLATE='''def decide(context):
     temperature = context["observation"]["air_temperature"]
     if temperature > context["parameters"]["target"]:
