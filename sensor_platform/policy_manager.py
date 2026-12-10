@@ -16,7 +16,6 @@ from sensor_platform.policy_worker import validate
 from sensor_platform.room_environment import RoomEnvironment
 
 BUILTINS={
-    # "Manual":ManualController,
     "RBC":RBCController,
     "PID":PIDController,
     "MPC":MPCController,
@@ -141,9 +140,10 @@ class PolicyManager:
         with self.lock:
             self.identity(name)
             if name not in self.active_versions:
-                if name not in BUILTINS or not BUILTINS[name].deployed:
+                controller = ManualController if name == "Manual" else BUILTINS.get(name)
+                if controller is None or not controller.deployed:
                     raise ValueError("Policy is not deployed")
-                self.controller=BUILTINS[name](self.mapping)
+                self.controller=controller(self.mapping)
             self.selected=name
             if name in self.active_versions:
                 self.parameters=json.loads(self.version_path(name,self.active_versions[name]).read_text(encoding="utf-8"))["parameters"]

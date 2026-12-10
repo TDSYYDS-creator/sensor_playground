@@ -10,7 +10,7 @@
 - 浏览器API与CSV下载用相对路径，不依赖被网关虚拟化的location对象。
 - bootstrap.js显示初始化错误；登录前的提示明确“尚未登录”，脚本就绪才允许提交。
 - 静态脚本添加版本查询参数，避免沿用旧代码。
-- security.js只接受合法的精确SHA-256脚本指纹。configs/settings.json的两个值来自用户给出的学校网关控制台截图，不包含学校Cookie或NetID凭据；未独立获取、审查注入脚本全文。
+- security.js只接受合法的精确SHA-256脚本指纹。configs/settings.monitor.json的两个值来自用户给出的学校网关控制台截图，不包含学校Cookie或NetID凭据；未独立获取、审查注入脚本全文。
 - CSP继续禁止任意内联脚本和eval。密码校验、来源检查、会话Cookie、CSRF、未授权拒绝均保留。
 
 验证命令：`node web/test_web_proxy.js`。

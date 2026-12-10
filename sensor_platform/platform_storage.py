@@ -521,6 +521,29 @@ class PlatformStorage:
                 return row["simulation_mode"]
         return self.simulation_mode
 
+    def sample_interval_ms(self, segment_id=None, source=None, limit=12):
+        """Estimate the real acquisition cadence from recent cycle timestamps."""
+        clauses = ["ts_ms IS NOT NULL"]
+        params = []
+        if segment_id:
+            clauses.append("segment_id=?")
+            params.append(segment_id)
+        if source:
+            clauses.append("simulation_mode=?")
+            params.append(source)
+        where = " AND ".join(clauses)
+        with self.lock:
+            rows = self.conn.execute(
+                f"SELECT ts_ms FROM samples WHERE {where} GROUP BY ts_ms ORDER BY ts_ms DESC LIMIT ?",
+                (*params, int(limit)),
+            ).fetchall()
+        stamps = sorted(row["ts_ms"] for row in rows if row["ts_ms"] is not None)
+        deltas = [later - earlier for earlier, later in zip(stamps, stamps[1:]) if later > earlier]
+        if not deltas:
+            return None
+        deltas.sort()
+        return deltas[len(deltas) // 2]
+
     def recorded_sensor_points(self, segment_id):
         with self.lock:
             rows = self.conn.execute(
@@ -604,6 +627,8 @@ class PlatformStorage:
         prefix, separator, rest = path.partition(":")
         if separator and prefix in ("avg", "sum", "max", "min", "first"):
             mode, path = prefix, rest
+        if table == "energy_samples" and source == "hardware" and path == "loads.reserve_power_w":
+            path = "loads.other_it_power_w"
         points = []
         for row in rows:
             try:
@@ -615,6 +640,8 @@ class PlatformStorage:
             if source and ("simulated" if payload.get("quality")=="simulated" else "hardware") != source:
                 continue
             raw = self._json_path(payload, path)
+            if raw is None and table == "energy_samples" and source == "hardware" and path == "loads.other_it_power_w":
+                raw = self._json_path(payload, "loads.reserve_power_w")
             if raw is None:
                 continue
             candidates = raw if isinstance(raw, list) else [raw]
@@ -650,12 +677,90 @@ class PlatformStorage:
             for key, item in sorted(grouped.items())
         ]
 
+    def setpoint_series(self, from_ms, to_ms, segment_id, source):
+        """Read acknowledged temperature changes, retaining the prior value at the range boundary."""
+        start = datetime.fromtimestamp(from_ms / 1000, timezone.utc).isoformat()
+        end = datetime.fromtimestamp(to_ms / 1000, timezone.utc).isoformat()
+        action_filter = """
+            json_extract(payload_json, '$.simulation_mode') = ?
+            AND json_extract(payload_json, '$.communication_success') = 1
+            AND (json_extract(payload_json, '$.ac_on') = 0
+                 OR json_type(payload_json, '$.T_set') IN ('integer','real'))
+        """
+        event_filter = """
+            simulation_mode = ? AND event IN ('cx_ir001_manual','cx_ir001_strategy')
+            AND EXISTS (
+                SELECT 1 FROM json_each(details_json, '$.steps') AS step
+                WHERE json_extract(step.value, '$.communication_success') = 1
+                AND (json_extract(step.value, '$.command') IN ('temp','fan')
+                     OR (json_extract(step.value, '$.command') = 'power'
+                         AND json_extract(step.value, '$.value') IN (0,'off')))
+            )
+        """
+        rows = []
+        with self.lock:
+            for table, payload_column, predicate in (
+                ("actions", "payload_json", action_filter), ("events", "details_json", event_filter)
+            ):
+                base = f"SELECT timestamp, {payload_column} AS payload FROM {table} WHERE {predicate}"
+                prior = self.conn.execute(
+                    f"{base} AND timestamp < ? ORDER BY timestamp DESC LIMIT 1", (source, start),
+                ).fetchone()
+                filters = " AND timestamp >= ? AND timestamp <= ?"
+                args = [source, start, end]
+                if segment_id:
+                    filters += " AND segment_id = ?"
+                    args.append(segment_id)
+                recent = self.conn.execute(base + filters + " ORDER BY timestamp", args).fetchall()
+                rows.extend((table, row) for row in ([prior] if prior else []) + recent)
+
+        records = []
+        for table, row in rows:
+            payload = json.loads(row["payload"])
+            if table == "actions":
+                timestamp = payload.get("acknowledged_timestamp") or row["timestamp"]
+                value = None if payload.get("ac_on") is False else payload.get("T_set")
+            else:
+                timestamp = row["timestamp"]
+                value = None
+                for step in payload.get("steps", []):
+                    if not step.get("communication_success"):
+                        continue
+                    if step["command"] == "temp":
+                        value = step["value"]
+                    elif step["command"] == "fan" or (step["command"] == "power" and step["value"] in (False, "off")):
+                        value = None
+            records.append((round(datetime.fromisoformat(timestamp).timestamp() * 1000), value))
+
+        points = []
+        current = None
+        for ts, value in sorted(records, key=lambda row: row[0]):
+            if ts < from_ms:
+                current = value
+                continue
+            if ts > to_ms:
+                break
+            if not points and current is not None and ts > from_ms:
+                points.append({"t": from_ms, "v": current, "q": "acknowledged"})
+            if value != current:
+                if value is None and current is not None:
+                    points.append({"t": ts, "v": current, "q": "acknowledged"})
+                points.append({"t": ts, "v": value, "q": "acknowledged" if value is not None else "unknown"})
+                current = value
+        if not points and current is not None:
+            points.append({"t": from_ms, "v": current, "q": "acknowledged"})
+        if current is not None and points[-1]["t"] < to_ms:
+            points.append({"t": to_ms, "v": current, "q": "acknowledged"})
+        return points
+
     def series(self, keys, from_ms, to_ms, bucket_ms=None, segment_id=None, bindings=None, source=None):
         source=source or self.history_source(segment_id)
         result = []
         for key in keys:
             parts = key.split(":", 3)
-            if parts[0] == "sensor" and len(parts) == 4:
+            if key == "control:setpoint":
+                points = self.setpoint_series(from_ms, to_ms, segment_id, source)
+            elif parts[0] == "sensor" and len(parts) == 4:
                 _, sensor_id, measurement, column = parts
                 points = self.sensor_series(
                     sensor_id, measurement, column, from_ms, to_ms, bucket_ms, segment_id,

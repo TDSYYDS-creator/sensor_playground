@@ -34,11 +34,6 @@
     "host": "127.0.0.1",
     "port": 1503,
     "slave_id": 1,
-    "serial_port": "COM4",
-    "baudrate": 4800,
-    "bytesize": 8,
-    "parity": "N",
-    "stopbits": 1,
     "timeout": 0.5,
     "firmware": "firmware/known29.json"
   },
@@ -134,7 +129,7 @@
   },
   "cx_ir001": {
     "enabled": false,
-    "port": "COM1",
+    "serial_port": "COM8",
     "baudrate": 9600,
     "address": 1,
     "timeout": 1,

@@ -36,7 +36,7 @@
     "theoretical_min": 16,
     "theoretical_max": 30
   },
-  "sampling_interval": 5,
+  "sampling_interval": 30,
   "web_poll_interval": 2,
   "control_interval": 300,
   "simulation": {
@@ -60,7 +60,7 @@
     "min_action_interval": 3,
     "min_on_off_interval": 120,
     "high_temperature": 35,
-    "stale_seconds": 20,
+    "stale_seconds": 90,
     "policy_timeout": 2,
     "fallback": {
       "T_set": 20,
@@ -112,8 +112,8 @@
     ]
   },
   "cx_ir001": {
-    "enabled": false,
-    "port": "COM6",
+    "enabled": true,
+    "serial_port": "COM8",
     "baudrate": 9600,
     "address": 1,
     "timeout": 1,

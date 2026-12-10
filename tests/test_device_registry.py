@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import timedelta
 import tempfile
 from pathlib import Path
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -10,13 +11,13 @@ from sensor_platform.device_registry import DeviceRegistry
 from sensor_platform.data_parser import decode_value, SensorFault
 from sensor_platform.data_storage import CsvStorage
 from sensor_platform.alignment import read_csv
-from sensor_platform.polling import build_read_plan, poll_once
+from sensor_platform.polling import PollGuard, build_read_plan, poll_once
 from sensor_platform.platform_config import load_settings, utcnow, validate_settings
 from sensor_platform.platform_service import Runtime
 from sensor_platform.room_environment import RoomEnvironment
 from sensor_platform.sensor_simulator import build_context, update_registers
 from sensor_platform.signal_generator import SignalGenerator, encode_registers
-from sensor_platform.modbus_client import ModbusClient
+from sensor_platform.modbus_client import ModbusClient, ReadError
 
 
 class RegistryTests(unittest.TestCase):
@@ -25,14 +26,14 @@ class RegistryTests(unittest.TestCase):
 
     def test_sheet_addresses_and_site_pt100_wiring(self):
         self.assertEqual({d['address'] for d in self.registry.devices.values()},
-                         set(range(1, 12)) | set(range(18, 31)))
+                         set(range(1, 12)) | set(range(18, 31)) | {32, 33})
         self.assertEqual(
             [(p['sensor_id'], p['slave_id'], p['role'], p['source_row'], p['installed'], p['binding_status'])
              for p in self.registry.describe() if p['measurement'] == 'power' and 9 <= p['slave_id'] < 18],
             [
                 ('DEV_09', 9, 'ac_power', 11, True, 'ready'),
                 ('DEV_10', 10, 'server_power', 12, True, 'ready'),
-                ('DEV_11', 11, 'reserve_power', 16, True, 'ready'),
+                ('DEV_11', 11, 'other_it_power', 16, True, 'ready'),
             ],
         )
         self.assertEqual(
@@ -47,10 +48,10 @@ class RegistryTests(unittest.TestCase):
             },
         )
         points = self.registry.measurements('simulation')
-        self.assertEqual(len(points),37)
-        self.assertEqual({p.slave_id for p in points},set(range(2,9))|set(range(19,27)))
+        self.assertEqual(len(points),38)
+        self.assertEqual({p.slave_id for p in points},set(range(2,9))|{18}|set(range(19,27)))
         hardware = self.registry.measurements('hardware')
-        self.assertEqual({p.slave_id for p in hardware}, set(range(2, 12)) | set(range(19, 27)) | {28, 29})
+        self.assertEqual({p.slave_id for p in hardware}, set(range(2, 12)) | {18} | set(range(19, 27)) | {28, 29} | {32, 33})
         co2_points = [p for p in hardware if p.measurement == "co2"]
         self.assertEqual([(p.sensor_id, p.slave_id, p.register_address, p.function_code, p.register_count)
                           for p in co2_points],
@@ -65,6 +66,36 @@ class RegistryTests(unittest.TestCase):
             )
         self.assertTrue(all((p.function_code, p.register_count, p.data_type, p.scale_factor) ==
                             (4, 2, 'Float32', 1.0) for p in meter_points))
+
+    def test_mppt_and_coulomb_meter_protocols(self):
+        points = {f"{p.sensor_id}:{p.measurement}": p
+                  for p in self.registry.measurements('hardware')}
+        self.assertEqual(
+            (points['DEV_32:pv_voltage'].function_code, points['DEV_32:pv_voltage'].register_address,
+             points['DEV_32:pv_voltage'].scale_factor),
+            (4, 1, 0.1),
+        )
+        self.assertEqual(
+            (points['DEV_33:battery_soc'].function_code, points['DEV_33:battery_soc'].register_address,
+             points['DEV_33:battery_soc'].scale_factor),
+            (4, 0, 1.0),
+        )
+        self.assertEqual(
+            (points['DEV_33:battery_voltage'].register_address, points['DEV_33:battery_voltage'].scale_factor),
+            (1, 0.01),
+        )
+        blocks = build_read_plan([
+            p for p in points.values() if p.sensor_id in ('DEV_32', 'DEV_33')
+        ])
+        self.assertEqual(
+            [(b.slave_id, b.function_code, b.start, b.end) for b in blocks],
+            [(32, 4, 0, 20), (33, 4, 0, 3)],
+        )
+        self.assertAlmostEqual(decode_value(points['DEV_32:battery_voltage'], [122]), 12.2)
+        self.assertAlmostEqual(decode_value(points['DEV_32:pv_voltage'], [1000]), 100.0)
+        self.assertAlmostEqual(decode_value(points['DEV_32:charge_current'], [20]), 2.0)
+        self.assertAlmostEqual(decode_value(points['DEV_32:pv_energy_total'], [123]), 12.3)
+        self.assertAlmostEqual(decode_value(points['DEV_33:battery_voltage'], [1240]), 12.4)
 
     def test_manual_examples_and_fault_do_not_pollute_csv(self):
         points = self.registry.measurements('simulation')
@@ -107,14 +138,14 @@ class RegistryTests(unittest.TestCase):
     def test_pending_points_never_gain_simulated_values(self):
         rows=self.registry.status([], 'simulation',20,utcnow())
         self.assertEqual(sum(p['quality']=='channel_pending' for p in rows),0)
-        self.assertEqual(sum(p['binding_status']=='ready' for p in rows),54)
+        self.assertEqual(sum(p['binding_status']=='ready' for p in rows),78)
         self.assertTrue(all(p['value'] is None for p in rows))
         self.assertTrue(all(p['quality']=='protocol_pending' for p in rows
-                            if p['sensor_id'] in ('DEV_18','DEV_27','DEV_30')))
+                            if p['sensor_id'] in ('DEV_27','DEV_30')))
 
     def test_registry_simulator_parser_and_stale_status(self):
         registry=self.registry;points=registry.measurements('simulation')
-        environment=RoomEnvironment(load_settings()['simulation'])
+        environment=RoomEnvironment(load_settings("configs/settings.json")['simulation'])
         context=build_context(points);update_registers(context,points,SignalGenerator(42,environment),0)
         class Client:
             def read_registers(self,slave,fc,start,count):return context[slave].getValues(fc,start,count)
@@ -123,7 +154,7 @@ class RegistryTests(unittest.TestCase):
         runtime=Runtime.__new__(Runtime)
         import threading
         runtime.state_lock=threading.RLock();runtime.readings=readings;runtime.registry=registry
-        runtime.points=points;runtime.cfg=load_settings();runtime.environment=environment
+        runtime.points=points;runtime.cfg=load_settings("configs/settings.json");runtime.environment=environment
         obs=runtime.observation()
         self.assertTrue(obs['healthy'])
         self.assertGreater(obs['outdoor_temperature'],obs['air_temperature']+3)
@@ -134,8 +165,59 @@ class RegistryTests(unittest.TestCase):
         self.assertTrue(all(p['quality']=='stale' for p in rows
                             if (p['sensor_id'],p['measurement']) in sampled))
 
+    def test_failed_slave_is_skipped_and_retried_after_cooldown(self):
+        points = [p for p in self.registry.measurements('hardware') if p.sensor_id == 'DEV_18']
+        blocks = build_read_plan(points)
+        calls = []
+
+        class Client:
+            def read_registers(self, *args):
+                calls.append(args)
+                raise ReadError('timeout', 'no response')
+
+        guard = PollGuard(failure_limit=1, skip_seconds=300)
+        with patch('sensor_platform.polling.time.monotonic', return_value=100.0):
+            readings, failed = poll_once(Client(), blocks, guard)
+        self.assertEqual(failed, {18})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(readings[0].quality, 'timeout')
+        self.assertEqual(guard.take_new_skips(), {18})
+
+        # Inside the cooldown the slave is not touched; its points are faults.
+        with patch('sensor_platform.polling.time.monotonic', return_value=101.0):
+            readings, failed = poll_once(Client(), blocks, guard)
+        self.assertEqual(failed, set())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(readings[0].quality, 'sensor_fault')
+
+        # After the cooldown it is retried.
+        with patch('sensor_platform.polling.time.monotonic', return_value=401.0):
+            _, failed = poll_once(Client(), blocks, guard)
+        self.assertEqual(failed, {18})
+        self.assertEqual(len(calls), 2)
+
+    def test_watchdog_interrupts_stuck_read(self):
+        cfg = load_settings("configs/settings.json")
+        cfg['sensor_mode'] = 'hardware'
+        with patch('sensor_platform.platform_config.hardware_gate'), \
+                patch('sensor_platform.modbus_client.ModbusSerialClient') as serial:
+            client = ModbusClient(cfg)
+        client.gap = 0
+        client.request_timeout = 0.05
+        aborted = threading.Event()
+        serial.return_value.close.side_effect = aborted.set
+
+        def stuck(*args):
+            aborted.wait(1)
+            raise ReadError('connection_error', 'read aborted')
+
+        client._read_registers = stuck
+        with self.assertRaises(ReadError):
+            client.read_registers(18, 4, 0, 1)
+        self.assertTrue(aborted.is_set())
+
     def test_serial_uses_settings_and_paces_reads(self):
-        cfg=load_settings();cfg['sensor_mode']='hardware';cfg['sensors']['serial_port']='COM77'
+        cfg=load_settings("configs/settings.json");cfg['sensor_mode']='hardware';cfg['sensors']['serial_port']='COM77'
         with patch('sensor_platform.platform_config.hardware_gate'),patch('sensor_platform.modbus_client.ModbusSerialClient') as serial:
             client=ModbusClient(cfg)
             self.assertEqual(serial.call_args.args[0],'COM77')
@@ -148,7 +230,7 @@ class RegistryTests(unittest.TestCase):
                 self.assertEqual(client.read_registers(2,3,0,1),[108]);sleep.assert_called_with(.25)
 
     def test_site_rejects_duplicate_serial_workers(self):
-        cfg=load_settings();cfg['fan_speed']['enabled']=True
+        cfg=load_settings("configs/settings.json");cfg['fan_speed']['enabled']=True
         with self.assertRaisesRegex(ValueError,'legacy fan_speed'):validate_settings(cfg)
 
 

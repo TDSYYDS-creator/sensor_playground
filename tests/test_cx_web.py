@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -17,7 +18,7 @@ class Tests(unittest.TestCase):
         self.device=Mock(last_tx=b'\x02\x06',last_rx=b'\x02\x06')
         self.factory=Mock(return_value=self.device)
         self.log=Mock()
-        self.cx=WebACControl({'enabled':True,'port':'COM7','baudrate':9600,'address':2},
+        self.cx=WebACControl({'enabled':True,'serial_port':'COM7','baudrate':9600,'address':2},
                             {'min_temperature':20,'max_temperature':28,'min_action_interval':0,'min_on_off_interval':120},
                             self.log,self.factory)
 
@@ -77,6 +78,29 @@ class Tests(unittest.TestCase):
         self.assertEqual(runtime.control.mock_calls,[])
         self.assertEqual(runtime.cx.mock_calls,[])
 
+    def test_start_strategy_changes_only_the_control_interval(self):
+        runtime = Runtime.__new__(Runtime)
+        runtime.cx = self.cx
+        runtime.cx.cfg["enabled"] = False
+        runtime.environment = None
+        runtime.control = Mock(automatic=True, lock=threading.RLock())
+        runtime.cfg = {"sampling_interval": 5, "web_poll_interval": 2, "control_interval": 300}
+        runtime.storage = Mock()
+        runtime.logger = Mock()
+        runtime.policies = Mock(selected="PID", version="builtin-1", parameters={"target": 26})
+        runtime._switch_segment = Mock()
+        request = {"policy": "PID", "parameters": {"target": 26}, "automatic": True}
+
+        with self.assertRaisesRegex(ValueError, "Short intervals"):
+            runtime.post("/control", {**request, "control_interval": 299})
+        runtime.control.select.assert_not_called()
+        runtime.post("/control", {**request, "control_interval": 600})
+
+        self.assertEqual(runtime.cfg, {"sampling_interval": 5, "web_poll_interval": 2, "control_interval": 600})
+        runtime.storage.save_snapshot.assert_called_once_with("config", runtime.cfg)
+        runtime.control.select.assert_called_once_with("PID", {"target": 26}, True)
+        self.factory.assert_not_called()
+
     def test_monitor_mode_routes_only_enabled_cx_manual_commands(self):
         runtime = Runtime.__new__(Runtime)
         runtime.monitor_only = True
@@ -93,20 +117,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(runtime.control.mock_calls, [])
 
     def test_monitor_configuration_reserves_shared_control_address(self):
-        settings = load_settings()
+        settings = load_settings("configs/settings.json")
         settings.update(sensor_mode="hardware", ac_mode="disabled")
-        settings["cx_ir001"].update(enabled=True, port=settings["sensors"]["serial_port"],
+        settings["cx_ir001"].update(enabled=True, serial_port=settings["sensors"]["serial_port"],
                                      baudrate=settings["sensors"]["baudrate"], address=1)
         validate_settings(settings)
         settings["cx_ir001"]["address"] = 2
         with self.assertRaisesRegex(ValueError, "installed control address"):
             validate_settings(settings)
-        settings["cx_ir001"]["port"] = settings["power_meters"]["serial_port"]
+        settings["cx_ir001"]["serial_port"] = settings["power_meters"]["serial_port"]
         with self.assertRaisesRegex(ValueError, "8E1 power meter port"):
             validate_settings(settings)
 
     def test_shared_cx_uses_collector_connection_and_restores_timeout(self):
-        settings = load_settings()
+        settings = load_settings("configs/settings.json")
         settings.update(sensor_mode="hardware", ac_mode="disabled")
         serial = Mock(baudrate=9600, timeout=0.8, write_timeout=None)
         reply = bytes.fromhex("01 03 02 00 01")
@@ -124,11 +148,11 @@ class Tests(unittest.TestCase):
             serial_client.close.assert_not_called()
 
     def test_live_cx_runs_strategy_without_legacy_firmware_and_manual_takes_over(self):
-        settings = load_settings()
+        settings = load_settings("configs/settings.json")
         settings.update(sensor_mode="hardware", ac_mode="cx_ir001")
         del settings["ac"]
         settings["safety"]["min_action_interval"] = 0
-        settings["cx_ir001"].update(enabled=True, port=settings["sensors"]["serial_port"],
+        settings["cx_ir001"].update(enabled=True, serial_port=settings["sensors"]["serial_port"],
                                      baudrate=settings["sensors"]["baudrate"], address=1)
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"PLAYGROUND_DB_PATH": str(Path(directory) / "test.db")}):

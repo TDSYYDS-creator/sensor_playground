@@ -1,6 +1,7 @@
 """CX-IR001 最小串口接口。安装依赖：python -m pip install pyserial"""
 import argparse
 import json
+import os
 from pathlib import Path
 import struct
 import time
@@ -54,20 +55,28 @@ def crc16(data):
     return crc.to_bytes(2, "little")
 
 
-def configured_port():
-    """Resolve relative to this module, never the caller's working directory."""
-    path = Path(__file__).resolve().parents[2] / "configs/settings.json"
+def serial_port(cfg):
+    """Return the configured CX serial port, accepting the legacy 'port' key."""
+    value = cfg.get("serial_port") or cfg.get("port")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("请在配置文件的 cx_ir001.serial_port 设置串口")
+    return value.strip()
+
+
+def configured_port(config_path=None):
+    """Resolve relative to the project, never the caller's working directory."""
+    value = config_path or os.environ.get("PLAYGROUND_CONFIG") or "configs/settings.monitor.json"
+    path = Path(value)
+    if not path.is_absolute():
+        path = Path(__file__).resolve().parents[2] / path
     cfg = json.loads(path.read_text(encoding="utf-8"))
-    port = cfg.get("cx_ir001", {}).get("port")
-    if not isinstance(port, str) or not port.strip():
-        raise ValueError("请在 settings.json 的 cx_ir001.port 设置串口")
-    return port.strip()
+    return serial_port(cfg.get("cx_ir001", {}))
 
 
 class Controller:
     """单个串口顺序调用；不要从多个线程同时操作。"""
 
-    def __init__(self, port=None, baudrate=9600, address=2, timeout=1.0):
+    def __init__(self, port=None, baudrate=9600, address=1, timeout=1.0):
         import serial
         if port is None:
             port = configured_port()
@@ -187,9 +196,10 @@ class Controller:
 
 def main():
     parser = argparse.ArgumentParser(description="CX-IR001 串口读取/控制")
-    parser.add_argument("--port", default=None, help="串口，默认读取 settings.json 的 cx_ir001.port")
+    parser.add_argument("--config", default=None, help="配置文件，默认读取 PLAYGROUND_CONFIG 或 configs/settings.monitor.json")
+    parser.add_argument("--port", default=None, help="串口，默认读取配置文件的 cx_ir001.serial_port")
     parser.add_argument("--baud", type=int, default=9600, help="波特率，默认 9600")
-    parser.add_argument("--addr", type=int, default=2, help="设备地址，默认 2")
+    parser.add_argument("--addr", type=int, default=1, help="设备地址，默认 1")
     parser.add_argument("action", choices=["status", "on", "off", "temp", "fan", "mode", "light", "ir", "set", "limits"])
     parser.add_argument("value", nargs="?")
     parser.add_argument("--power", choices=["on", "off"], help="set：开关")
@@ -243,7 +253,8 @@ def main():
         return
     completed = []
     try:
-        with Controller(args.port, args.baud, args.addr) as dev:
+        port = args.port if args.port is not None else configured_port(args.config)
+        with Controller(port, args.baud, args.addr) as dev:
             if args.action == "status":
                 print(dev.read_status())
                 print("codebook_fan 是码库记录；actual_fan=None 表示实际风速未知，不能确认学习重放结果。")

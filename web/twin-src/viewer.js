@@ -9,11 +9,16 @@ import { createSensorOverlay } from './sensor-overlay.js';
 const host = document.getElementById('twinViewport');
 const status = document.getElementById('twinStatus');
 const devices = [
+    ['Building', 'ROOM_01', '机房'],
     ['Rack_01', 'RACK_01', '机柜'],
     ['Server_01', 'SERVER_01', '服务器'],
     ['Air_Conditioner_01', 'AC_01', '空调'],
-    ['Solar_Panel_01', 'PV_01', '光伏板'],
-    ['Generator_Bike_01', 'BIKE_01', '动感单车'],
+    ['Solar_Panel_01', 'PV_01', '光伏板 1'],
+    ['Solar_Panel_02', 'PV_02', '光伏板 2'],
+    ['Solar_Panel_03', 'PV_03', '光伏板 3'],
+    ['Generator_Bike_01', 'BIKE_01', '动感单车 1'],
+    ['Generator_Bike_02', 'BIKE_02', '动感单车 2'],
+    ['Generator_Bike_03', 'BIKE_03', '动感单车 3'],
     ['Battery_01', 'BATTERY_01', '蓄电池']
 ];
 const deviceLabels = new Map(devices.map(([, id, label]) => [id, label]));
@@ -298,7 +303,7 @@ function init() {
     const loader = new GLTFLoader();
 
     loader.load(
-        './models/data_center_lab.glb?v=energy',
+        './models/data_center_lab.glb?v=energy-devices',
 
         g => {
 
@@ -441,14 +446,15 @@ function init() {
         for (const hit of hits) {
             let device = hit.object;
             while (device && !device.userData.device_id) device = device.parent;
-            if (device) {
-                obj = device;
-                break;
-            }
             const material = Array.isArray(hit.object.material)
                 ? hit.object.material[hit.face?.materialIndex]
                 : hit.object.material;
-            if (!material?.transparent || material.opacity >= .3) break;
+            const seeThrough = material?.transparent && material.opacity < .3;
+            if (device) {
+                obj = device;
+                if (device.userData.device_id !== 'ROOM_01' || !seeThrough) break;
+            }
+            if (!seeThrough) break;
         }
 
         select(obj);

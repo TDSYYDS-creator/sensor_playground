@@ -1,9 +1,8 @@
 """Deterministic lab energy/environment simulation and runtime shaping.
 
-The site registry currently has no protocols for PV, battery, bike, light or
-CO2. In simulation mode this module produces a stable, reproducible demo
-snapshot. Hardware mode leaves unsupported fields empty instead of inventing
-measurements.
+Hardware mode now reads PV/battery/bike values from the MPPT and coulomb meter
+when available. In simulation mode this module still produces a stable,
+reproducible demo snapshot for fields without hardware readings.
 """
 import math
 from datetime import datetime, timedelta, timezone
@@ -52,9 +51,7 @@ def _load_power(seconds, ac_power, other_power):
 
 
 def simulated_energy(now, environment=None):
-    seconds, local = _seconds_since_midnight(now)
-    hour = local.hour + local.minute / 60
-    daylight = max(0.0, math.sin(math.pi * (hour - 6) / 12)) if 6 <= hour < 18 else 0.0
+    seconds, _ = _seconds_since_midnight(now)
 
     pv_power = _pv_power(seconds)
     bike_power = _bike_power(seconds)
@@ -73,7 +70,6 @@ def simulated_energy(now, environment=None):
         96,
     )
     co2 = _clamp(680 + 130 * math.sin(seconds / 1800) + 35 * math.sin(seconds / 420), 420, 1400)
-    light = round(18 + daylight * 620, 1)
 
     pv_today = _integrate_kwh(_pv_power, seconds)
     bike_today = _integrate_kwh(_bike_power, seconds)
@@ -86,7 +82,7 @@ def simulated_energy(now, environment=None):
             "humidity_pct": None,
             "co2_ppm": round(co2, 1),
             "co2_outdoor_ppm": 420.0,
-            "illuminance_lux": light,
+            "illuminance_lux": 0.0,
         },
         "pv": {
             "power_w": round(pv_power, 1),

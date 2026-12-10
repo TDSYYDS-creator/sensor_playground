@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 
 import bpy
 from mathutils import Vector
@@ -36,6 +37,39 @@ def group_objects(name, parent, objects, device_id=None):
         world = obj.matrix_world.copy()
         obj.parent = group
         obj.matrix_world = world
+
+
+def group_device_instances(name, device_id, parent, collection):
+    def part_name(obj):
+        return re.sub(r"\.\d{3,}$", "", obj.name)
+
+    def center_x(obj):
+        low, high = bounds([obj])
+        return (low.x + high.x) / 2
+
+    originals = [obj for obj in collection.objects if not obj.parent]
+    group_objects(f"{name}_01", parent, originals, f"{device_id}_01")
+
+    # Blender duplicates the later units as individual meshes. Order copies of
+    # each part by their world-space center to recover the two separate units.
+    counts = {}
+    for obj in originals:
+        key = part_name(obj)
+        counts[key] = counts.get(key, 0) + 1
+    candidates = {key: [] for key in counts}
+    for obj in bpy.context.scene.objects:
+        if obj.type == "MESH" and not obj.parent and part_name(obj) in candidates:
+            candidates[part_name(obj)].append(obj)
+
+    second, third = [], []
+    for key, count in counts.items():
+        matching = sorted(candidates[key], key=center_x)
+        if len(matching) != 2 * count:
+            raise ValueError(f"{name}: expected {2 * count} copies of {key}, found {len(matching)}")
+        second.extend(matching[:count])
+        third.extend(matching[count:])
+    group_objects(f"{name}_02", parent, second, f"{device_id}_02")
+    group_objects(f"{name}_03", parent, third, f"{device_id}_03")
 
 
 def anchor_locations(objects):
@@ -124,11 +158,13 @@ def main():
              if obj.name.startswith(("Outside side wall", "Side wall", "Rear window",
                                      "Rear wall", "Rear glass", "Interior stone sill"))]
     group_objects("Lab_Walls", None, walls)
-    for number, name, device_id in (("02", "Solar_Panel_01", "PV_01"),
-                                    ("03", "Generator_Bike_01", "BIKE_01"),
-                                    ("04", "Battery_01", "BATTERY_01")):
+    equipment = objects["Equipment"]
+    for number, name, device_id in (("02", "Solar_Panel", "PV"),
+                                    ("03", "Generator_Bike", "BIKE")):
         collection = next(col for col in bpy.data.collections if col.name.startswith(f"{number} •"))
-        group_objects(name, objects["Equipment"], [obj for obj in collection.objects if not obj.parent], device_id)
+        group_device_instances(name, device_id, equipment, collection)
+    battery = next(col for col in bpy.data.collections if col.name.startswith("04 •"))
+    group_objects("Battery_01", equipment, [obj for obj in battery.objects if not obj.parent], "BATTERY_01")
 
     cable_runs = next(col for col in bpy.data.collections if col.name.startswith("06 •"))
     cable_clips = [obj for obj in objects if obj.name.startswith("Rack output cable clip") and not obj.parent]

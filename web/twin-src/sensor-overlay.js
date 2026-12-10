@@ -19,6 +19,7 @@ export function createSensorOverlay({ host, camera }) {
   const typeInput = document.getElementById('twinReadingType');
   const sensorsInput = document.getElementById('twinSensors');
   const allCardsInput = document.getElementById('twinAllCards');
+  const backToList = document.getElementById('twinBackToList');
 
   const items = [];
   let attachedModel = null;
@@ -27,7 +28,6 @@ export function createSensorOverlay({ host, camera }) {
 
   let selectedObject = null;
   let activePointId = null;
-  let markerClosed = false;
   let cardStack = 2;
   let serverItem = null;
 
@@ -362,25 +362,6 @@ export function createSensorOverlay({ host, camera }) {
       dragY: 0,
     };
 
-    marker.addEventListener('click', event => {
-      event.stopPropagation();
-
-      if (modeInput.value === 'floating') {
-        if (card.parentElement === overview) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        else card.style.zIndex = ++cardStack;
-        return;
-      }
-
-      if (activePointId === item.config.id) {
-        activePointId = null;
-        markerClosed = true;
-      } else {
-        activePointId = item.config.id;
-        markerClosed = false;
-      }
-      modeInput.value = 'selected';
-    });
-
     updateServerStatus(item, thermalAlarms());
     return item;
   }
@@ -514,25 +495,6 @@ export function createSensorOverlay({ host, camera }) {
       dragX: 0,
       dragY: 0,
     };
-
-    marker.addEventListener('click', event => {
-      event.stopPropagation();
-
-      if (modeInput.value === 'floating') {
-        if (card.parentElement === overview) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        else card.style.zIndex = ++cardStack;
-        return;
-      }
-
-      if (activePointId === item.config.id) {
-        activePointId = null;
-        markerClosed = true;
-      } else {
-        activePointId = item.config.id;
-        markerClosed = false;
-      }
-      modeInput.value = 'selected';
-    });
 
     return item;
   }
@@ -717,28 +679,6 @@ export function createSensorOverlay({ host, camera }) {
       element.append(marker, card);
       layer.append(element);
 
-      marker.addEventListener('click', event => {
-        event.stopPropagation();
-
-        if (modeInput.value === 'floating') {
-          if (card.parentElement === overview) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-          else card.style.zIndex = ++cardStack;
-          return;
-        }
-
-        if (activePointId === config.id) {
-          // 再次点击同一个圆点：关闭卡片
-          activePointId = null;
-          markerClosed = true;
-        } else {
-          // 点击其他圆点：打开对应卡片
-          activePointId = config.id;
-          markerClosed = false;
-        }
-
-        modeInput.value = 'selected';
-      });
-
       const item = {
         config,
         object,
@@ -752,20 +692,21 @@ export function createSensorOverlay({ host, camera }) {
         dragY: 0,
       };
       items.push(item);
-      makeDraggable(item);
+      bindPointControls(item);
     }
 
     serverItem = createServerItem(model);
     if (serverItem) {
       items.push(serverItem);
-      makeDraggable(serverItem);
+      bindPointControls(serverItem);
     }
 
     for (const item of createEnergyItems(model)) {
       items.push(item);
-      makeDraggable(item);
+      bindPointControls(item);
     }
 
+    if (activePointId && !items.some(item => item.config.id === activePointId)) activePointId = null;
     updateReadings();
   }
 
@@ -775,13 +716,11 @@ export function createSensorOverlay({ host, camera }) {
 
     selectedObject = next;
     activePointId = null;
-    markerClosed = false;
   }
 
   function clearPoint() {
     selectedObject = null;
     activePointId = null;
-    markerClosed = true;
   }
 
   // 支持单张卡片可拖拽
@@ -816,43 +755,78 @@ export function createSensorOverlay({ host, camera }) {
     }
   }
 
-  function makeDraggable(item) {
+  function selectPoint(item) {
+    activePointId = item.config.id;
+    update();
+  }
+
+  backToList.addEventListener('click', () => {
+    if (modeInput.value === 'selected') modeInput.value = 'floating';
+    activePointId = null;
+    update();
+  });
+
+  function bindPointControls(item) {
     let drag = null;
 
-    item.card.addEventListener('pointerdown', event => {
-      // 按钮不触发拖拽，保证历史按钮可点
-      if (event.target.closest('button')) return;
-      const inGrid = modeInput.value === 'floating' && item.card.parentElement === overview;
-      if (inGrid) {
-        // 触屏可从标题拖出卡片，卡片其余区域仍可上下滚动。
-        if (event.pointerType === 'touch' && !event.target.closest('.twin-sensor-title')) return;
-        const hostRect = host.getBoundingClientRect();
-        const cardRect = item.card.getBoundingClientRect();
-        item.card.style.left = `${cardRect.left - hostRect.left}px`;
-        item.card.style.top = `${cardRect.top - hostRect.top}px`;
-        item.card.style.width = `${cardRect.width}px`;
-        layer.append(item.card);
-      } else if (item.card.parentElement !== item.element && item.card.parentElement !== layer) {
-        return;
+    item.marker.addEventListener('click', event => {
+      event.stopPropagation();
+      if (activePointId === item.config.id) {
+        activePointId = null;
+        update();
+      } else {
+        selectPoint(item);
       }
-      item.card.style.zIndex = ++cardStack;
+    });
 
+    item.card.tabIndex = 0;
+    item.card.addEventListener('keydown', event => {
+      if (event.target !== item.card || activePointId || !['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      selectPoint(item);
+      item.card.focus({preventScroll: true});
+    });
+
+    item.card.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || event.target.closest('button')) return;
+      const inGrid = item.card.parentElement === overview;
+      const canDrag = !inGrid || (modeInput.value === 'floating' &&
+        (event.pointerType !== 'touch' || event.target.closest('.twin-sensor-title')));
       drag = {
         id: event.pointerId,
         x: event.clientX,
         y: event.clientY,
         ox: item.dragX,
         oy: item.dragY,
+        inGrid,
+        canDrag,
+        moved: false,
       };
-
-      item.card.setPointerCapture(event.pointerId);
-      item.card.classList.add('is-dragging');
-      event.preventDefault();
-      event.stopPropagation();
+      if (canDrag) {
+        item.card.setPointerCapture(event.pointerId);
+        event.preventDefault();
+      }
     });
 
     item.card.addEventListener('pointermove', event => {
       if (!drag || event.pointerId !== drag.id) return;
+      if (!drag.moved) {
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 5) return;
+        drag.moved = true;
+        if (!drag.canDrag) return;
+        if (drag.inGrid) {
+          const hostRect = host.getBoundingClientRect();
+          const cardRect = item.card.getBoundingClientRect();
+          item.card.style.left = `${cardRect.left - hostRect.left}px`;
+          item.card.style.top = `${cardRect.top - hostRect.top}px`;
+          item.card.style.width = `${cardRect.width}px`;
+          layer.append(item.card);
+          item.card.setPointerCapture(event.pointerId);
+        }
+        item.card.style.zIndex = ++cardStack;
+        item.card.classList.add('is-dragging');
+      }
+      if (!drag.canDrag) return;
 
       item.dragX = drag.ox + event.clientX - drag.x;
       item.dragY = drag.oy + event.clientY - drag.y;
@@ -863,8 +837,10 @@ export function createSensorOverlay({ host, camera }) {
 
     const end = event => {
       if (!drag || event.pointerId !== drag.id) return;
+      const tap = event.type === 'pointerup' && !drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 5;
       drag = null;
       item.card.classList.remove('is-dragging');
+      if (tap && !activePointId) selectPoint(item);
     };
 
     item.card.addEventListener('pointerup', end);
@@ -872,25 +848,17 @@ export function createSensorOverlay({ host, camera }) {
   }
 
   modeInput.addEventListener('change', () => {
-    if (allCardsInput) allCardsInput.checked = modeInput.value === 'floating';
     activePointId = null;
-    markerClosed = false;
   });
 
   allCardsInput?.addEventListener('change', () => {
     modeInput.value = allCardsInput.checked ? 'floating' : 'selected';
     activePointId = null;
-    markerClosed = !allCardsInput.checked;
   });
 
   // 圆点开关同时控制测点层，重新开启时沿用卡片模式。
   sensorsInput?.addEventListener('change', () => {
-    if (!sensorsInput.checked) {
-      activePointId = null;
-      markerClosed = true;
-    } else {
-      markerClosed = false;
-    }
+    if (!sensorsInput.checked) activePointId = null;
   });
 
   function update() {
@@ -898,7 +866,10 @@ export function createSensorOverlay({ host, camera }) {
     const height = host.clientHeight;
     const mode = modeInput.value;
     const type = typeInput.value;
-    const floating = mode === 'floating';
+    const focused = Boolean(activePointId);
+    const floating = mode === 'floating' && !focused;
+    if (allCardsInput && allCardsInput.checked !== floating) allCardsInput.checked = floating;
+    backToList.hidden = !focused;
 
     // “场景显示”里的总开关关闭时，不显示任何测点标记和卡片。
     if (!(sensorsInput?.checked ?? true)) {
@@ -911,12 +882,12 @@ export function createSensorOverlay({ host, camera }) {
       return;
     }
 
-    const useList = floating || mode === 'all' || (mode === 'selected' && !activePointId);
-    const markerDismissed = markerClosed && mode === 'selected';
+    const useList = !focused && (floating || mode === 'all');
     let anyCardVisible = false;
     overview.classList.toggle('is-floating', floating);
 
     for (const item of items) {
+      const selected = activePointId === item.config.id;
       const moved = floating && item.card.parentElement === layer;
       const cardHost = moved ? layer : useList ? overview : item.element;
       if (item.card.parentElement !== cardHost) {
@@ -935,7 +906,7 @@ export function createSensorOverlay({ host, camera }) {
         (item.config.measurements ?? [item.config.measurement]).includes(type);
 
       const objectVisible = isVisible(item.object);
-      if (mode === 'none' || !matchesType || (!floating && !objectVisible)) {
+      if (mode === 'none' || !matchesType || (!floating && !objectVisible && !selected)) {
         item.element.hidden = true;
         item.card.hidden = true;
         item.marker.setAttribute('aria-expanded', 'false');
@@ -956,27 +927,21 @@ export function createSensorOverlay({ host, camera }) {
         Math.abs(projected.x) <= 1 &&
         Math.abs(projected.y) <= 1;
 
-      item.element.hidden = !inView;
-      if (inView) {
-        item.element.style.left = `${(projected.x * 0.5 + 0.5) * width}px`;
-        item.element.style.top = `${(-projected.y * 0.5 + 0.5) * height}px`;
+      item.element.hidden = !inView && !selected;
+      item.marker.hidden = !inView;
+      if (inView || selected) {
+        item.element.style.left = `${inView ? (projected.x * 0.5 + 0.5) * width : 12}px`;
+        item.element.style.top = `${inView ? (-projected.y * 0.5 + 0.5) * height : 12}px`;
       }
 
-      // 点击玻璃/墙面的子网格时，也要匹配绑定在父组或房间对象上的测点。
-      // 只有点击测点圆点才显示对应卡片；点击玻璃房/服务器/空调等模型对象
-      // 只保留对象高亮，不再展开该类全部测点。
-      const selected = Boolean(activePointId) && activePointId === item.config.id;
-
-      const showCard =
-        floating || (inView && (mode === 'all' ||
-        (mode === 'selected' && !markerClosed && selected)));
+      const showCard = selected || floating || (useList && inView);
 
       if (showCard && cardHost === overview) anyCardVisible = true;
       item.card.hidden = !showCard;
       item.marker.setAttribute('aria-expanded', String(showCard));
 
       // 靠近窗口顶部，或卡片本身较高时，把卡片放到测点下方。
-      const anchorY = (-projected.y * 0.5 + 0.5) * height;
+      const anchorY = inView ? (-projected.y * 0.5 + 0.5) * height : 12;
       const cardHeight = item.card.hidden ? 0 : item.card.offsetHeight;
       item.element.classList.toggle(
         'card-below',
@@ -985,7 +950,7 @@ export function createSensorOverlay({ host, camera }) {
     }
 
     // 列表里没有任何可见卡片时隐藏列表，避免空白区域挡住画布点击。
-    overview.hidden = !useList || markerDismissed || !anyCardVisible;
+    overview.hidden = !useList || !anyCardVisible;
   }
 
   window.addEventListener('twin:telemetry', updateReadings);

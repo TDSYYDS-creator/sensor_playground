@@ -6,8 +6,42 @@ const {contentSecurityPolicy}=require('./security');
  const server=http.createServer((req,res)=>{let name=req.url.split('?')[0];if(name==='/')name='/index.html';const p=path.join(__dirname,'public',name);if(!fs.existsSync(p)){res.writeHead(404);return res.end();}let data=fs.readFileSync(p);if(name==='/index.html')data=data.toString().replace('id="shell" hidden','id="shell"').replace('id="login" class="login"','id="login" class="login" hidden').replace(/<script src="\.\/(bootstrap|urls|app)\.js[^<]*<\/script>/g,'');res.writeHead(200,{'Content-Type':name.endsWith('.js')?'application/javascript':name.endsWith('.css')?'text/css':name.endsWith('.glb')?'model/gltf-binary':'text/html','Content-Security-Policy':contentSecurityPolicy({})});res.end(data);});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
  try{
- browser=await chromium.launch({channel:'msedge',headless:true,args:['--enable-unsafe-swiftshader']});const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ browser=await chromium.launch({channel:process.env.PLAYWRIGHT_CHANNEL || 'msedge',headless:true,args:['--enable-unsafe-swiftshader']});const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('#twinStatus').filter({hasText:'\u6a21\u578b\u5df2\u52a0\u8f7d'}).waitFor({timeout:30000});
+ const threePath = '../.tools/twin-build/node_modules/three';
+ const {Box3, PerspectiveCamera, Vector3} = await import(threePath + '/build/three.module.js');
+ const {GLTFLoader} = await import(threePath + '/examples/jsm/loaders/GLTFLoader.js');
+ const asset = fs.readFileSync(path.join(__dirname, 'public/models/data_center_lab.glb'));
+ const {scene: deviceModel} = await new GLTFLoader().parseAsync(
+  asset.buffer.slice(asset.byteOffset, asset.byteOffset + asset.byteLength), ''
+ );
+ deviceModel.updateMatrixWorld(true);
+ const devicePicker = page.locator('#twinDevice');
+ for (const name of ['Solar_Panel_02', 'Solar_Panel_03', 'Generator_Bike_02', 'Generator_Bike_03', 'Building']) {
+  const device = deviceModel.getObjectByName(name);
+  const part = name === 'Building' ? device.getObjectByName('Roof_glass')
+   : device.children.find(obj => /^(Anodized.PV.module.frame|Generator.enclosure)/.test(obj.name));
+  await page.locator('[data-twin-view="top"]').click();
+  await devicePicker.selectOption(name);
+  await page.locator('#twinFocus').click();
+  await devicePicker.selectOption('');
+  const viewport = await page.locator('#twinViewport canvas').boundingBox();
+  const camera = new PerspectiveCamera(40, viewport.width / viewport.height, .01, 200);
+  const box = new Box3().setFromObject(device);
+  const center = box.getCenter(new Vector3());
+  const distance = box.getSize(new Vector3()).length() * 1.2 / (2 * Math.tan(Math.PI / 9) * Math.min(1, camera.aspect));
+  camera.position.copy(center).addScaledVector(new Vector3(0, 2.2, .001).normalize(), distance);
+  camera.lookAt(center);
+  camera.updateMatrixWorld(true);
+  const partBox = new Box3().setFromObject(part);
+  const partCenter = partBox.getCenter(new Vector3());
+  if (name === 'Building') partCenter.x = partBox.min.x + .2 * (partBox.max.x - partBox.min.x);
+  const projected = partCenter.project(camera);
+  await page.mouse.click(viewport.x + (projected.x + 1) * viewport.width / 2,
+   viewport.y + (1 - projected.y) * viewport.height / 2);
+  assert.equal(await devicePicker.inputValue(), name);
+  if (name === 'Building') assert.equal(await devicePicker.locator('option:checked').textContent(), '机房');
+ }
  const bounds=await page.locator('#twinViewport').boundingBox();assert(bounds.width>500);await page.locator('[data-twin-view="rear"]').click();await page.locator('[data-twin-layer="Building"]').uncheck();await page.waitForTimeout(500);
  const canvas=page.locator('#twinViewport canvas');const cb=await canvas.boundingBox();
  await page.mouse.click(cb.x+cb.width*.475,cb.y+cb.height*.60);

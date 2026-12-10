@@ -56,6 +56,8 @@ class RoomEnvironment:
     def measurement(self, point, step, seed):
         s = self.snapshot()
         number = int(point.sensor_id.split("_")[-1])
+        if point.measurement == "door":
+            return int(s["door_open"])
         if point.role:
             if point.measurement == "humidity":
                 base = s["humidity"]

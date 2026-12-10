@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from urllib.request import Request,urlopen
-from sensor_platform.platform_config import ROOT,load_settings
+from sensor_platform.platform_config import DEFAULT_CONFIG,ROOT,load_settings
 
 def resolve_node():
     """Find Node from ordinary terminals as well as the development app's PATH."""
@@ -179,7 +179,7 @@ def start_server_receiver(cfg, log, job, env):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--config",default="configs/settings.json")
+    p.add_argument("--config",default=DEFAULT_CONFIG)
     p.add_argument("--duration",type=float,help="Optional bounded experiment duration in seconds")
     args=p.parse_args()
     cfg=load_settings(args.config)

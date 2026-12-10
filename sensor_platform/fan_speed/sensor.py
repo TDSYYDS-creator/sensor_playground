@@ -4,7 +4,7 @@ import time
 from datetime import datetime, timezone
 import math
 
-# TODO: 这里需要设计一下，风速有很多个，服务器前后，空调那里。所以需要好好设计一下这个文件，目前只是实现了一个风速读取，还没有指定是哪个风速，需要有一个统一的风速框架，然后分别记录每一个位置的风速。注意，参数的设置需要放置在统一的参数配置文件里面，目前存放于configs/settings.json
+# TODO: 这里需要设计一下，风速有很多个，服务器前后，空调那里。所以需要好好设计一下这个文件，目前只是实现了一个风速读取，还没有指定是哪个风速，需要有一个统一的风速框架，然后分别记录每一个位置的风速。注意，参数的设置需要放置在统一的参数配置文件里面，目前存放于configs/settings.monitor.json
 
 class FanSpeedSensor:
     def __init__(self, bus, cfg, folder):

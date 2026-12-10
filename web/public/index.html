@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sensor Playground · 闭环实验室</title>
-    <link rel="stylesheet" href="./style.css?v=20261203-energy">
+    <link rel="stylesheet" href="./style.css?v=control-center">
     <link rel="stylesheet" href="./digital-twin.css?v=20261203-categories">
   </head>
   <body>
@@ -74,13 +74,12 @@
         <nav>
           <button class="active" data-page="monitor">01　实时监测</button>
           <button data-page="hvac">02　空调控制</button>
-          <button data-page="policy">03　策略管理</button>
-          <button data-page="data">04　运行数据</button>
+          <button data-page="data">03　运行数据</button>
 
         </nav>
         <div class="aside-foot">
-          38 个物理设备 · 48 个测点
-          <br>
+          <!-- 38 个物理设备 · 48 个测点
+          <br> -->
           <div id="currentUserLabel"></div>
           <button id="changePasswordFromShell" class="quiet">修改密码</button>
           <br>
@@ -99,6 +98,7 @@
             <h1 id="pageTitle">实时监测</h1>
           </div>
           <div><span id="connection" class="status">连接中</span>
+            <span id="doorStatus" class="status warning" hidden>● 机房门已打开</span>
             <small id="clock"></small>
           </div>
 
@@ -115,6 +115,7 @@
             <div class="twin-toolbar">
               <h3>3D 数字孪生</h3>
               <div class="twin-actions">
+                <button id="twinBackToList" type="button" hidden>返回测点列表</button>
                 <button type="button" data-twin-view="overview">
                   全景
                 </button>
@@ -154,7 +155,7 @@
                   传感器测点
                 </label>
                 <label>
-                  <input type="checkbox" id="twinAllCards" checked>
+                  <input type="checkbox" id="twinAllCards">
                   展开全部测点卡片
                 </label>
                 <div class="twin-color-legend" aria-label="测点颜色说明">
@@ -179,21 +180,21 @@
                   &#32858;&#28966;&#35774;&#22791;
                 </button>
                 <p id="twinDetails" class="muted"></p>
-                <p id="twinSelection">点击模型中的设备</p>
+                <p id="twinSelection" hidden>点击模型中的设备</p>
                 <a id="twinServerDetails" href="#serverOverview" hidden>查看服务器运行概览</a>
                 <hr>
 
-                <strong>测点读数</strong>
-                <label for="twinReadingMode">显示方式</label>
-                <select id="twinReadingMode">
-                  <option value="floating" selected>全部卡片（可拖动）</option>
+                <!-- <strong>测点读数</strong> -->
+                <!-- <label for="twinReadingMode">显示方式</label> -->
+                <select id="twinReadingMode" hidden>
+                  <option value="floating">全部卡片（可拖动）</option>
                   <option value="all">列表查看</option>
                   <option value="none">全部关闭</option>
-                  <option value="selected">点击查看</option>
+                  <option value="selected" selected>点击查看</option>
                 </select>
 
-                <label for="twinReadingType">数值类型</label>
-                <select id="twinReadingType">
+                <!-- <label for="twinReadingType">数值类型</label> -->
+                <select id="twinReadingType" hidden>
                   <option value="all">全部类型</option>
                   <option value="temperature">温度</option>
                   <option value="velocity">风速</option>
@@ -212,7 +213,7 @@
                 <p id="serverMetadata" class="server-meta"></p>
               </div>
               <div class="server-input-power">
-                <span>整机输入功率</span>
+                <span>整机输入有功功率</span>
                 <strong id="serverPower">—</strong>
               </div>
               <div class="server-actions" hidden>
@@ -257,7 +258,7 @@
             <div class="energy-overview-header">
               <div>
                 <h2 id="energyOverviewTitle">实验室环境与能源</h2>
-                <p class="energy-subtitle">玻璃房外 · 实验室内</p>
+                <!-- <p class="energy-subtitle">玻璃房外 · 实验室内</p> -->
               </div>
               <div class="energy-overview-meta">
                 <span id="energyQuality" class="energy-badge">等待数据</span>
@@ -269,62 +270,47 @@
               <article class="energy-card">
                 <div class="energy-card-head"><span>实验室温度</span><span class="energy-tag">环境</span></div>
                 <div class="energy-value"><strong id="energyLabTemp">—</strong><small>°C</small></div>
-                <p class="energy-note">玻璃房外 · 实验室内</p>
               </article>
 
               <article class="energy-card">
                 <div class="energy-card-head"><span>实验室湿度</span><span class="energy-tag">环境</span></div>
                 <div class="energy-value"><strong id="energyLabHumidity">—</strong><small>%RH</small></div>
-                <p class="energy-note">室内空气相对湿度</p>
               </article>
 
               <article class="energy-card">
-                <div class="energy-card-head"><span>室内 CO₂ 浓度</span><span class="energy-tag">环境</span></div>
+                <div class="energy-card-head"><span>机房内 CO₂ 浓度</span><span class="energy-tag">环境</span></div>
                 <div class="energy-value"><strong id="energyCo2">—</strong><small>ppm</small></div>
-                <p class="energy-note">DEV_28 · 从站 28</p>
               </article>
 
               <article class="energy-card">
-                <div class="energy-card-head"><span>室外 CO₂ 浓度</span><span class="energy-tag">环境</span></div>
+                <div class="energy-card-head"><span>机房外 CO₂ 浓度</span><span class="energy-tag">环境</span></div>
                 <div class="energy-value"><strong id="energyOutdoorCo2">—</strong><small>ppm</small></div>
-                <p class="energy-note">DEV_29 · 从站 29</p>
               </article>
 
               <article class="energy-card">
                 <div class="energy-card-head"><span>光照强度</span><span class="energy-tag">环境</span></div>
                 <div class="energy-value"><strong id="energyLight">—</strong><small>lx</small></div>
-                <p class="energy-note">实验室内自然光</p>
               </article>
 
               <article class="energy-card energy-card-pv">
-                <div class="energy-card-head"><span>光伏发电</span><span id="energyPvStatus" class="energy-chip">—</span></div>
+                <div class="energy-card-head"><span>光伏发电</span><span class="energy-tag">能源</span></div>
                 <div class="energy-value"><strong id="energyPvPower">—</strong><small>W</small></div>
-                <p class="energy-note">今日发电量 <b id="energyPvToday">—</b><small>kWh</small></p>
               </article>
 
               <article class="energy-card energy-card-bike">
                 <div class="energy-card-head"><span>动感单车</span><span class="energy-tag">人力发电</span></div>
                 <div class="energy-value"><strong id="energyBikePower">—</strong><small>W</small></div>
-                <p class="energy-note">今日累计 <b id="energyBikeToday">—</b><small>kWh</small></p>
               </article>
 
               <article class="energy-card energy-card-battery">
-                <div class="energy-card-head"><span>蓄电池</span><span id="energyBatteryState" class="energy-chip">—</span></div>
+                <div class="energy-card-head"><span>蓄电池</span><span id="energyBatteryState" class="energy-tag">运行</span></div>
                 <div class="energy-value"><strong id="energyBatterySoc">—</strong><small>%</small></div>
                 <progress id="energyBatteryBar" max="100" value="0" aria-label="蓄电池剩余电量"></progress>
-                <p class="energy-note">当前功率 <b id="energyBatteryPower">—</b><small>W</small></p>
               </article>
 
               <article class="energy-card energy-card-load">
                 <div class="energy-card-head"><span>空调功率</span><span class="energy-tag">负载</span></div>
                 <div class="energy-value"><strong id="energyAcPower">—</strong><small>W</small></div>
-                <p class="energy-note">机房空调当前功率</p>
-              </article>
-
-              <article class="energy-card energy-card-load">
-                <div class="energy-card-head"><span>其他 IT 设备</span><span class="energy-tag">负载</span></div>
-                <div class="energy-value"><strong id="energyItPower">—</strong><small>W</small></div>
-                <p class="energy-note">不受控 IT 设备合计</p>
               </article>
 
               <article id="energyServerMeter" class="energy-card energy-card-load" hidden>
@@ -332,12 +318,12 @@
                 <div class="energy-value"><strong id="energyServerMeterPower">—</strong><small>W</small></div>
               </article>
 
-              <article id="energyReserveMeter" class="energy-card energy-card-load" hidden>
-                <div class="energy-card-head"><span>备用服务器功率</span></div>
-                <div class="energy-value"><strong id="energyReserveMeterPower">—</strong><small>W</small></div>
+              <article class="energy-card energy-card-load">
+                <div class="energy-card-head"><span>其他 IT 设备功率</span><span class="energy-tag">负载</span></div>
+                <div class="energy-value"><strong id="energyItPower">—</strong><small>W</small></div>
               </article>
 
-              <article class="energy-card energy-card-wide">
+              <article class="energy-card energy-card-wide" hidden>
                 <div class="energy-card-head"><span>设备状态</span><span class="energy-tag">能量系统</span></div>
                 <div id="energyDevices" class="energy-device-row"><span class="energy-note">等待数据</span></div>
               </article>
@@ -370,7 +356,7 @@
               <table>
                 <thead>
                   <tr>
-                    <th>设备 / 从站</th>
+                    <th>设备</th>
                     <th>测量量</th>
                     <th>位置</th>
                     <th>测量值</th>
@@ -386,109 +372,153 @@
         </section>
 
         <section id="hvac" class="page" hidden>
+          <div class="hvac-overview" aria-label="控制概览">
+            <div class="panel"><span>控制状态</span><strong id="hvacMode">等待连接</strong></div>
+            <div class="panel"><span>机柜最高进风温度</span><strong id="hvacInlet">—</strong></div>
+            <div class="panel"><span>服务器功率</span><strong id="hvacPower">—</strong></div>
+            <div class="panel"><span id="hvacSetpointLabel">空调设定温度</span><strong id="hvacSetpoint">—</strong></div>
+          </div>
 
-          <div class="two-col">
-
-            <div class="panel">
-              <!-- <span class="eyebrow">MANUAL OVERRIDE</span> -->
-              <h2>设备指令控制</h2>
-              <!-- <p id="manualControlHint" class="muted" role="status">正在读取手动控制状态…</p> -->
-              <fieldset id="cxControl" aria-label="CX-IR001 手动控制" hidden>
-                <p id="cxTarget"></p>
-                <!-- <p class="muted">这里只控制真实空调；监测数据当前为模拟数据。按钮每次发送一项指令。学习风速信号可能同时改变学习时的温度、模式和开关。</p> -->
-                <!-- 这里有bug，设置gap间隔不太行 -->
-                <div class="row cx-power-row">
-                  <button type="button" data-cx="power" data-value="on">开机</button>
-                  <button type="button" data-cx="power" data-value="off">关机</button>
-                </div>
-                <label>
-                  温度 °C
-                  <select id="cxTemp"></select>
-                </label>
-                <button type="button" data-cx="temp">设置温度</button>
-                <p id="cxTemperatureQueueStatus" class="muted" role="status" hidden></p>
-                <label>
-                  风速
-                  <select id="cxFan">
-                    <option value="1">1档</option>
-                    <option value="2">2档</option>
-                    <option value="3">3档</option>
-                    <option value="4">4档</option>
-                    <option value="5">5档</option>
-                    <option value="strong">强劲</option>
-                    <option value="auto">自动</option>
-                    <option value="quiet">静音</option>
-                  </select>
-                </label>
-                <button type="button" data-cx="fan">设置风速</button>
-                <label>
-                  模式
-                  <select id="cxMode">
-                    <option value="auto">自动</option>
-                    <option value="cool" selected>制冷</option>
-                    <option value="dry">除湿</option>
-                    <option value="fan">送风</option>
-                    <option value="heat">制热</option>
-                  </select>
-                </label>
-                <button type="button" data-cx="mode">设置模式</button>
-                <label>
-                  灯光
-                  <select id="cxLight">
-                    <option value="off">关灯</option>
-                    <option value="on">开灯</option>
-                  </select>
-                </label>
-                <button type="button" data-cx="light">设置灯光</button>
-                <pre id="cxResult">尚未发送真实控制指令</pre>
-              </fieldset>
-
-              <form id="manualForm" hidden>
-                <label class="inline">开启空调<input id="acOn" type="checkbox" checked></label>
-                <label>
-                  温度设定点 °C
-                  <select id="setpoint"></select>
-                </label>
-                <label>
-                  送风档位
-                  <select id="fan"></select>
-                </label>
-                <button>接管并发送指令</button>
-
-              </form>
+          <div class="panel hvac-workbench">
+            <div class="section-heading">
+              <div><h2>控制工作台</h2><p id="hvacTarget" class="muted"></p></div>
+              <div class="actions">
+                <button id="openPolicyImport" class="secondary" type="button">导入策略</button>
+              </div>
             </div>
-
-            <div class="panel">
-              <span class="eyebrow">POLICY SCHEDULER</span>
-              <h2>自动控制</h2>
-              <!-- <p id="strategyActionRange" class="muted" hidden></p> -->
-              <form id="controlForm">
-                <label>
-                  控制策略
-                  <select id="controlPolicy"></select>
-                </label>
-                <label>
-                  参数 JSON
-                  <textarea id="controlParams" rows="4">{"target":26}</textarea>
-                </label>
-                <label class="inline">启用自动控制<input id="automatic" type="checkbox"></label>
-                <button>应用控制策略</button>
-
-              </form>
-
-              <form id="intervalForm" class="divider">
-                <label>传感器采集周期 / 秒<input id="samplingInterval" type="number" min="0.1" step="0.1" required></label>
-                <label>网页轮询周期 / 秒<input id="webPollInterval" type="number" min="0.1" max="86400" step="any" required></label>
-                <label>控制周期 / 秒<input id="controlInterval" type="number" min="0.1" step="0.1" required></label>
-                <button class="secondary">更新周期</button>
-
-              </form>
+            <div class="hvac-tabs" role="group" aria-label="控制面板">
+              <button id="showManualControls" type="button" aria-pressed="true">指令控制</button>
+              <button id="showAutoControls" type="button" class="secondary" aria-pressed="false">自动控制</button>
+            </div>
+            <div class="hvac-workbench-grid">
+              <div id="automaticControls" hidden>
+                <h3>控制策略配置</h3>
+                <form id="controlForm">
+                  <label>控制策略<select id="controlPolicy"></select></label>
+                  <dl id="controlPolicyInfo" class="hvac-facts"></dl>
+                  <div id="controlParameterFields" class="hvac-param-grid"></div>
+                  <div class="hvac-param-grid">
+                    <label id="pidTargetField" hidden>设定温度 °C<input id="pidTarget" type="number" step="any" required disabled></label>
+                    <label id="pidFanField" hidden>设定风档<select id="pidFan" required disabled></select></label>
+                    <label>控制周期 / 秒<input id="controlInterval" type="number" min="0.1" max="86400" step="any" required></label>
+                  </div>
+                  <details id="controlAdvanced" class="hvac-advanced">
+                    <summary>高级参数 JSON</summary>
+                    <label>运行参数 JSON<textarea id="controlParams" rows="6">{}</textarea></label>
+                    <button id="resetControlParams" type="button" class="secondary">恢复默认 JSON</button>
+                  </details>
+                  <button id="resetRbcParams" type="button" class="secondary" hidden>恢复默认规则</button>
+                  <p id="automaticAvailability" class="muted"></p>
+                  <button id="startAutomatic" type="submit" disabled>启动策略</button>
+                </form>
+              </div>
+              <div id="manualControls">
+                <p id="manualModeHint" class="muted" hidden></p>
+                <fieldset id="cxControl" aria-label="CX-IR001 手动控制" hidden>
+                  <p id="cxTarget" class="muted"></p>
+                  <div class="hvac-remote">
+                    <div class="hvac-remote-row">
+                      <button type="button" data-cx="power" data-value="on">开机</button>
+                      <button type="button" data-cx="power" data-value="off" class="secondary">关机</button>
+                    </div>
+                    <div class="hvac-remote-row">
+                      <label>温度 °C<select id="cxTemp"></select></label>
+                      <button type="button" data-cx="temp">设置温度</button>
+                    </div>
+                    <div class="hvac-remote-row">
+                      <label>风速
+                        <select id="cxFan">
+                          <option value="1">1档</option>
+                          <option value="2">2档</option>
+                          <option value="3">3档</option>
+                          <option value="4">4档</option>
+                          <option value="5">5档</option>
+                          <option value="strong">强劲</option>
+                          <option value="auto">自动</option>
+                          <option value="quiet">静音</option>
+                        </select>
+                      </label>
+                      <button type="button" data-cx="fan">设置风速</button>
+                    </div>
+                    <div class="hvac-remote-row">
+                      <label>模式
+                        <select id="cxMode">
+                          <option value="auto">自动</option>
+                          <option value="cool" selected>制冷</option>
+                          <option value="dry">除湿</option>
+                          <option value="fan">送风</option>
+                          <option value="heat">制热</option>
+                        </select>
+                      </label>
+                      <button type="button" data-cx="mode">设置模式</button>
+                    </div>
+                    <div class="hvac-remote-row">
+                      <label>灯光设置
+                        <select id="cxLight">
+                          <option value="off">关灯</option>
+                          <option value="on">开灯</option>
+                        </select>
+                      </label>
+                      <button type="button" data-cx="light">设置灯光</button>
+                    </div>
+                  </div>
+                </fieldset>
+                <form id="manualForm" class="hvac-param-grid" hidden>
+                  <label class="inline">开启空调<input id="acOn" type="checkbox" checked></label>
+                  <label>温度设定点 °C<select id="setpoint"></select></label>
+                  <label>送风档位<select id="fan"></select></label>
+                  <button>发送指令</button>
+                </form>
+              </div>
+              <div class="hvac-runtime">
+                <h3>运行状态</h3>
+                <dl id="controlStatus" class="hvac-facts"></dl>
+                <div class="actions">
+                  <button id="deactivatePolicy" class="secondary" type="button" disabled>停止自动控制</button>
+                </div>
+                <div class="divider" id="cxResultDetails" hidden>
+                  <dl class="hvac-facts">
+                    <dt>最近设备指令</dt><dd id="cxLastOperation">—</dd>
+                    <dt>执行反馈</dt><dd id="cxFeedback" role="status">暂无设备应答记录</dd>
+                  </dl>
+                  <button id="openCxResponse" class="secondary" type="button" aria-haspopup="dialog" disabled>查看应答详情</button>
+                </div>
+                <p id="cxTemperatureQueueStatus" class="muted" role="status" hidden></p>
+              </div>
             </div>
           </div>
 
           <div class="panel">
-            <h2>当前控制状态</h2>
-            <dl id="controlStatus"></dl>
+            <h2>实时控制轨迹</h2>
+            <div class="hvac-trace-controls">
+              <label>时间范围
+                <select id="hvacTraceRange">
+                  <option value="5" selected>最近 5 分钟</option>
+                  <option value="15">最近 15 分钟</option>
+                  <option value="30">最近 30 分钟</option>
+                  <option value="60">最近 60 分钟</option>
+                </select>
+              </label>
+              <fieldset id="hvacTraceMetrics">
+                <legend>显示指标</legend>
+                <label><input type="checkbox" value="room" checked>机房平均气温</label>
+                <label><input type="checkbox" value="setpoint" checked>空调设定温度</label>
+                <label><input type="checkbox" value="supply" checked>出风温度</label>
+                <!-- <label><input type="checkbox" value="operations" checked>设备操作</label> -->
+              </fieldset>
+            </div>
+            <div id="hvacTemperatureChart" aria-label="温度与空调操作的时间轨迹"></div>
+            <p id="hvacTraceStatus" class="muted" role="status" hidden></p>
+          </div>
+          <div class="panel" hidden>
+            <div class="section-heading">
+              <h2>最近控制记录</h2>
+              <button id="refreshControlLog" class="secondary" type="button">刷新</button>
+            </div>
+            <p id="controlLogStatus" class="muted" role="status"></p>
+            <div class="table-wrap">
+              <table><thead><tr><th>时间</th><th>来源</th><th>请求动作</th><th>结果</th></tr></thead><tbody id="controlLog"></tbody></table>
+            </div>
           </div>
 
           <div class="panel" hidden>
@@ -505,65 +535,14 @@
 
         </section>
 
-        <section id="policy" class="page" hidden>
-
-          <div class="panel">
-            <div class="section-heading">
-              <div>
-                <span class="eyebrow">VALIDATE → CONFIRM → DEPLOY</span>
-                <h2>策略版本工作台</h2>
-              </div>
-              <button id="refreshPolicies" class="secondary">刷新版本</button>
-            </div>
-            <p class="muted">Manual、RBC、PID 已实现。MPC、DRL 未部署，需接入真实求解器或模型。上传策略运行于独立子进程的受限 Python 子集：仅支持 decide(context)、局部变量、条件、JSON 索引和数值运算；不支持导入、循环、文件或硬件访问。</p>
-            <div class="row-form">
-              <label>
-                策略
-                <select id="editPolicy"></select>
-              </label>
-              <button id="viewSource" class="secondary">查看当前代码</button>
-              <button id="useTemplate" class="secondary">使用可部署模板</button>
-              <label>上传 Python<input id="codeUpload" type="file" accept=".py"></label>
-              <label>上传参数 JSON<input id="configUpload" type="file" accept=".json"></label>
-            </div>
-            <label>保存到策略名<input id="policyName" value="ExperimentPolicy" pattern="[A-Za-z][A-Za-z0-9_-]{0,39}"></label>
-            <label>
-              策略代码
-              <textarea id="policyCode" class="code" rows="15" spellcheck="false"></textarea>
-            </label>
-            <label>
-              配套参数 JSON
-              <textarea id="policyParams" rows="3">{"target":26}</textarea>
-            </label>
-            <button id="savePolicy">验证并保存新版本</button>
-            <p id="validationReport" class="muted"></p>
-          </div>
-
-          <div class="panel">
-            <h2>部署与回滚</h2>
-            <p class="muted">旧版本永久保留。部署选中的旧版本即可回滚；部署后到“空调控制”页选择策略并启用。</p>
-            <label>
-              策略版本
-              <select id="versionSelect"></select>
-            </label>
-            <label class="inline"><input id="confirmDeploy" type="checkbox">我已检查代码、参数与模拟验证结果，确认部署这个版本。</label>
-            <div class="actions">
-              <button id="deployPolicy">确认部署 / 回滚</button>
-              <button id="deactivatePolicy" class="secondary">停用自动策略</button>
-            </div>
-            <div id="policyCatalog" class="catalog"></div>
-          </div>
-
-        </section>
-
         <section id="data" class="page" hidden>
 
           <div class="panel data-explorer">
             <div class="data-explorer-head">
               <div>
-                <span class="eyebrow">SQLITE · TIME SERIES</span>
-                <h2>运行数据</h2>
-                <p class="muted">直接查询平台数据库，不再需要选择实验目录或 CSV 文件。</p>
+                <!-- <span class="eyebrow">SQLITE · TIME SERIES</span> -->
+                <h2>历史运行数据选择</h2>
+                <!-- <p class="muted">直接查询平台数据库，不再需要选择实验目录或 CSV 文件。</p> -->
               </div>
               <div class="data-explorer-head-actions">
                 <span id="dataUpdated" class="muted"></span>
@@ -587,10 +566,6 @@
                 <input id="dataLive" type="checkbox">
                 实时刷新
               </label>
-              <label>来源 <select id="dataSource">
-                <option value="hardware">实测</option>
-                <option value="simulated">模拟历史</option>
-              </select></label>
               <button id="dataExport" type="button" class="secondary">导出 CSV</button>
             </div>
 
@@ -606,8 +581,9 @@
               </aside>
               <div class="data-main">
                 <div id="dataCharts" class="data-charts"></div>
+                <p id="dataChartsEmpty" class="data-chart-empty" hidden>勾选左侧测点可添加单独的图表。</p>
                 <p id="dataStatus" class="muted" role="status">正在加载测点目录…</p>
-                <div class="table-wrap">
+                <div class="table-wrap" hidden>
                   <table id="dataTable"></table>
                 </div>
               </div>
@@ -620,6 +596,65 @@
 
       </main>
     </div>
+
+    <dialog id="dataChartDialog" class="account-dialog data-chart-dialog" aria-labelledby="dataChartDialogTitle">
+      <div id="dataExpandedChart"></div>
+    </dialog>
+
+    <dialog id="cxResponseDialog" class="account-dialog" aria-labelledby="cxResponseTitle">
+      <form method="dialog" class="section-heading">
+        <h2 id="cxResponseTitle">设备发送与应答</h2>
+        <button class="secondary" type="submit" autofocus>关闭</button>
+      </form>
+      <pre id="cxResult"></pre>
+    </dialog>
+
+    <dialog id="policyDrawer" class="policy-drawer" aria-labelledby="policyDrawerTitle">
+      <header class="section-heading">
+        <h2 id="policyDrawerTitle">导入策略</h2>
+        <button id="closePolicyDrawer" type="button" class="secondary" autofocus>关闭</button>
+      </header>
+      <p id="policyDrawerMessage" role="status" class="muted"></p>
+      <section aria-labelledby="policyInterfaceTitle">
+        <h3 id="policyInterfaceTitle">规则接口</h3>
+        <p class="muted"><code>decide(context)</code> 接收观测和参数，返回空调设定温度、风档、开关和模式。</p>
+        <div id="policyTemplateActions" class="actions" hidden>
+          <a id="viewPolicyTemplate" class="secondary" target="_blank" rel="noopener">查看接口示例（新标签页）</a>
+          <a id="downloadPolicyTemplate" class="secondary" download="cooling_policy.py">下载 Python 示例</a>
+        </div>
+      </section>
+      <section class="policy-drawer-section" aria-labelledby="policyImportTitle">
+        <h3 id="policyImportTitle">上传规则与参数</h3>
+        <div class="hvac-param-grid">
+          <label>Python 文件<input id="codeUpload" type="file" accept=".py"></label>
+          <label>参数文件<input id="configUpload" type="file" accept=".json"></label>
+        </div>
+        <label>策略名<input id="policyName" value="ExperimentPolicy" pattern="[A-Za-z][A-Za-z0-9_-]{0,39}"></label>
+        <details id="policyEditor" class="hvac-advanced">
+          <summary>代码和参数编辑</summary>
+          <div class="actions">
+            <button id="useTemplate" type="button" class="secondary">载入接口示例</button>
+          </div>
+          <label>策略代码<textarea id="policyCode" class="code" rows="8" spellcheck="false"></textarea></label>
+          <label>版本参数 JSON<textarea id="policyParams" rows="3">{"target":26}</textarea></label>
+        </details>
+        <button id="savePolicy" type="button">验证并保存新版本</button>
+        <p id="validationReport" role="status" class="muted"></p>
+        <details id="policySavedVersions" class="hvac-advanced" hidden>
+          <summary>已保存的导入版本</summary>
+          <div class="hvac-param-grid">
+            <label>导入策略<select id="editPolicy"></select></label>
+            <label>版本<select id="versionSelect"></select></label>
+          </div>
+          <p id="policyVersionReport" class="muted"></p>
+          <label class="inline"><input id="confirmDeploy" type="checkbox">我已检查此版本的验证结果。</label>
+          <div class="actions">
+            <button id="deployPolicy" type="button" disabled>部署所选版本</button>
+            <button id="useControlPolicy" type="button" class="secondary" disabled>带入已部署版本</button>
+          </div>
+        </details>
+      </section>
+    </dialog>
 
     <dialog id="passwordDialog" class="account-dialog">
 
@@ -683,7 +718,7 @@
     <script src="./bootstrap.js?v=20261119-users1"></script>
     <script src="./urls.js?v=20261119-users1"></script>
     <script src="./vendor/echarts.min.js"></script>
-    <script src="./app.js?v=20261203-data"></script>
-    <script src="./digital-twin.bundle.js?v=20261203-points" defer></script>
+    <script src="./app.js?v=20261209-energy"></script>
+    <script src="./digital-twin.bundle.js?v=point-focus" defer></script>
   </body>
 </html>

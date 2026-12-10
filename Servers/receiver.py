@@ -17,7 +17,7 @@ else:
 
 
 MAX_LINE_BYTES = 256 * 1024
-IDLE_TIMEOUT = 30
+IDLE_TIMEOUT = 90   # 超过这个时间没有收到消息，就认为发送端断开
 SNAPSHOT_INTERVAL = 1
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--allow-source")
     parser.add_argument("--output", type=Path, default=LOG_PATH)
-    parser.add_argument("--max-age", type=float, default=20)
+    parser.add_argument("--max-age", type=float, default=60)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:

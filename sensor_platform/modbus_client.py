@@ -54,6 +54,10 @@ class ModbusClient:
         self.gap = serial.get("bus_gap_seconds",0.25) if mode == "RTU" else 0
         self.last_finished = 0
         self.lock = threading.RLock()
+        # PyModbus can keep waiting forever when a station keeps sending
+        # frames with another unit id. Close the port from a watchdog so the
+        # caller always gets an error instead of blocking the whole cycle.
+        self.request_timeout = max(0.5, float(options.get("timeout", config.timeout)) + 1.0)
 
     def close(self):
         with self.lock:
@@ -71,6 +75,9 @@ class ModbusClient:
 
     def read_registers(self, slave_id, function_code, address, count):
         with self.transaction():
+            watchdog = threading.Timer(self.request_timeout, self._abort_read)
+            watchdog.daemon = True
+            watchdog.start()
             try:
                 return self._read_registers(slave_id, function_code, address, count)
             except ReadError as exc:
@@ -79,6 +86,15 @@ class ModbusClient:
                     slave_id, function_code, address, count, exc.quality, exc,
                 )
                 raise
+            finally:
+                watchdog.cancel()
+
+    def _abort_read(self):
+        """Interrupt a stuck read; the next request will reconnect."""
+        try:
+            self.client.close()
+        except Exception:
+            logger.debug("watchdog close failed", exc_info=True)
 
     @contextmanager
     def borrow_serial(self, timeout):
@@ -111,7 +127,15 @@ class ModbusClient:
         except ModbusException as exc:
             self.close()
             raise ReadError("communication_error", str(exc)) from exc
+        except (AttributeError, TypeError) as exc:
+            # The watchdog may have closed the socket while PyModbus was
+            # draining unexpected frames.
+            self.close()
+            raise ReadError("connection_error", str(exc)) from exc
 
+        if response is None:
+            self.close()
+            raise ReadError("connection_error", "读取被中断")
         if response.isError():
             code = response.exception_code
             raise ReadError("modbus_exception", f"Modbus 异常码 0x{code:02X}")

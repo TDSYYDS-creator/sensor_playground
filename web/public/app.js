@@ -10,7 +10,6 @@ const cxTemperatureQueue = [];
 const titles = {
   monitor: '实时监测',
   hvac: '空调控制',
-  policy: '策略管理',
   data: '运行数据'
 };
 
@@ -57,8 +56,24 @@ async function api(route, data) {
 function resetSessionView() {
   csrf = '';
   currentUser = null;
+  controlStatusOnline = false;
+  controlLogRequest++;
+  controlLogSegment = null;
+  controlTraceRequest++;
+  controlTrace = null;
+  nextControlTraceAt = 0;
+  if ($('policyDrawer').open) $('policyDrawer').close();
+  if ($('dataChartDialog').open) $('dataChartDialog').close();
+  setPolicyTemplateLinks();
   cxTemperatureQueue.length = 0;
   showCxTemperatureQueue();
+  if ($('cxResponseDialog').open) $('cxResponseDialog').close();
+  cxResponseIsCurrent = false;
+  $('cxResultDetails').hidden = true;
+  $('cxResult').textContent = '';
+  $('cxLastOperation').textContent = '—';
+  $('cxFeedback').textContent = '暂无设备应答记录';
+  $('openCxResponse').disabled = true;
   $('login').hidden = false;
   $('shell').hidden = true;
   $('userAdminButton').hidden = true;
@@ -256,15 +271,33 @@ function serverChip(kind, index, data) {
 
 function serverPeripheral(id, rows, describe) {
   $(id).innerHTML = rows.length ? rows.map(item => {
-    const { value, alert, percentage } = describe(item);
+    const { value, alert, percentage, label = item.id || '—', title } = describe(item);
     return `<div class="server-peripheral-row">
       ${id === 'serverStorage' && item.id === '/'
         ? ''
-        : `<strong>${esc(item.id || '—')}</strong>`}
+        : `<strong${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</strong>`}
       <span class="${alert ? 'server-chip-alert' : 'server-meta'}">${esc(value)}</span>
       ${Number.isFinite(percentage) ? `<progress max="100" value="${percentage}" aria-label="存储占用率"></progress>` : ''}
     </div>`;
   }).join('') : '<p class="server-meta">未采集</p>';
+}
+
+function serverNetworkNames(network) {
+  const groups = new Map();
+  for (const {id} of serverList(network)) {
+    const type = /^wl|^wi-?fi/i.test(id) ? '无线网络'
+      : /^(en|eth|em[0-9])/i.test(id) ? '有线网络'
+      : id === 'lo' ? '本机回环' : '网络接口';
+    if (!groups.has(type)) groups.set(type, new Set());
+    groups.get(type).add(id);
+  }
+  const labels = new Map();
+  for (const [type, ids] of groups) {
+    [...ids].sort().forEach((id, index) => {
+      labels.set(id, ids.size === 1 ? type : `${type} ${index + 1}`);
+    });
+  }
+  return labels;
 }
 
 function renderServerFans(values) {
@@ -303,7 +336,7 @@ function renderServerFans(values) {
   // $('serverFanCount').textContent = `${count}`;  # 内部风扇数量
 }
 
-function renderServerTelemetry(telemetry = {}) {
+function renderServerTelemetry(telemetry = {}, meterPower) {
   const { quality, timestamp, sample = {} } = telemetry;
   latestServerSample = sample;
   const collectionStatus = {
@@ -329,7 +362,8 @@ function renderServerTelemetry(telemetry = {}) {
   const metadata = $('serverMetadata');
   metadata.dataset.quality = quality || 'missing';
   metadata.textContent = [
-    collectionStatus, `开关机状态： ${serverStatusText[powerState] || '未知'}`,
+    // collectionStatus, 
+    `开关机状态： ${serverStatusText[powerState] || '未知'}`,
     `最后采集 ${collectedAt}`,
   ].filter(Boolean).join(' · ');
   const alerts = Array.isArray(sample.hardware_alerts) ? sample.hardware_alerts.filter(item => typeof item === 'string' && item) : [];
@@ -344,7 +378,7 @@ function renderServerTelemetry(telemetry = {}) {
       serverChip(kind, index, serverPart(sample, kind, index))
     ).join('');
   }
-  $('serverPower').textContent = serverValue(sample.system_power_w, 'W');
+  $('serverPower').textContent = serverValue(meterPower, 'W', 1);
   const memory = sample.memory || {};
   const metrics = [
     ['整机 CPU 利用率', serverValue(sample.cpu?.usage_percent, '%', 1), sample.cpu?.usage_percent],
@@ -376,7 +410,10 @@ function renderServerTelemetry(telemetry = {}) {
       alert: ['fault', 'warning', 'alert'].includes(disk.health),
     };
   });
+  const networkNames = serverNetworkNames(sample.network);
   serverPeripheral('serverNetwork', serverList(sample.network), nic => ({
+    label: networkNames.get(nic.id),
+    title: nic.id,
     value: `接收 ${serverValue(nic.rx_mbps, 'Mbps', 1)} · 发送 ${serverValue(nic.tx_mbps, 'Mbps', 1)}`,
   })); 
 }
@@ -393,7 +430,6 @@ const energyQualityText = {
   ok: '实测数据',
   simulated: '模拟数据',
   partial: '部分实测',
-  mixed: '实测与模拟补位',
   not_connected: '未接入',
 };
 
@@ -408,9 +444,9 @@ function energyText(value, digits = 1) {
     : '—';
 }
 
-function energySet(id, value) {
+function energySet(id, value, digits) {
   const element = $(id);
-  if (element) element.textContent = value;
+  if (element) element.textContent = energyText(value, digits);
 }
 
 function renderEnergy(energy) {
@@ -418,6 +454,7 @@ function renderEnergy(energy) {
   const updated = $('energyUpdated');
   const devices = $('energyDevices');
   if (!energy) {
+    badge.hidden = false;
     badge.textContent = '等待数据';
     badge.dataset.quality = 'not_connected';
     updated.textContent = '';
@@ -430,59 +467,33 @@ function renderEnergy(energy) {
   const bike = energy.bike || {};
   const battery = energy.battery || {};
   const loads = energy.loads || {};
-  const sources = energy.sources || {};
-  const metric = (id, key, value, digits, signed = false) => {
-    energySet(id, (signed && value > 0 ? '+' : '') + energyText(value, digits));
-    if (sources[key] === 'simulated') {
-      const label = document.createElement('small');
-      label.className = 'energy-note';
-      label.textContent = ' 模拟';
-      $(id)?.append(label);
-    }
-  };
 
-  metric('energyLabTemp', 'lab.temperature_c', lab.temperature_c, 1);
-  metric('energyLabHumidity', 'lab.humidity_pct', lab.humidity_pct, 1);
-  metric('energyCo2', 'lab.co2_ppm', lab.co2_ppm, 0);
-  metric('energyOutdoorCo2', 'lab.co2_outdoor_ppm', lab.co2_outdoor_ppm, 0);
-  metric('energyLight', 'lab.illuminance_lux', lab.illuminance_lux, 0);
-
-  metric('energyPvPower', 'pv.power_w', pv.power_w, 0);
-  metric('energyPvToday', 'pv.energy_today_kwh', pv.energy_today_kwh, 2);
-  metric('energyBikePower', 'bike.power_w', bike.power_w, 0);
-  metric('energyBikeToday', 'bike.energy_today_kwh', bike.energy_today_kwh, 2);
-
-  metric('energyBatterySoc', 'battery.soc_pct', battery.soc_pct, 1);
-  metric('energyAcPower', 'loads.ac_power_w', loads.ac_power_w, 0);
-  metric('energyItPower', 'loads.other_it_power_w', loads.other_it_power_w, 0);
-  metric('energyServerMeterPower', 'loads.server_power_w', loads.server_power_w, 0);
-  metric('energyReserveMeterPower', 'loads.reserve_power_w', loads.reserve_power_w, 0);
+  energySet('energyLabTemp', lab.temperature_c, 1);
+  energySet('energyLabHumidity', lab.humidity_pct, 1);
+  energySet('energyCo2', lab.co2_ppm, 0);
+  energySet('energyOutdoorCo2', lab.co2_outdoor_ppm, 0);
+  energySet('energyLight', lab.illuminance_lux, 0);
+  energySet('energyPvPower', pv.power_w, 0);
+  energySet('energyBikePower', bike.power_w, 0);
+  energySet('energyBatterySoc', battery.soc_pct, 1);
+  energySet('energyAcPower', loads.ac_power_w, 0);
+  energySet('energyItPower', loads.other_it_power_w, 0);
+  energySet('energyServerMeterPower', loads.server_power_w, 0);
   $('energyServerMeter').hidden = loads.server_power_w == null;
-  $('energyReserveMeter').hidden = loads.reserve_power_w == null;
 
   const batteryBar = $('energyBatteryBar');
   const soc = Number(battery.soc_pct);
   batteryBar.value = Number.isFinite(soc) ? Math.max(0, Math.min(100, soc)) : 0;
-
-  const batteryPower = battery.power_w === null || battery.power_w === undefined || battery.power_w === ''
-    ? NaN
-    : Number(battery.power_w);
-  if (Number.isFinite(batteryPower)) {
-    const state = batteryPower > 5 ? '充电' : batteryPower < -5 ? '放电' : '待机';
-    energySet('energyBatteryState', state);
-    metric('energyBatteryPower', 'battery.power_w', batteryPower, 0, true);
-  } else {
-    energySet('energyBatteryState', '未接入');
-    energySet('energyBatteryPower', '—');
+  const batteryState = $('energyBatteryState');
+  if (batteryState) {
+    batteryState.textContent = battery.state === 'charging' ? '充电'
+      : battery.state === 'discharging' ? '放电'
+      : battery.state === 'idle' ? '待机' : '运行';
   }
 
-  const pvStatus = pv.status || 'unknown';
-  const pvBadge = $('energyPvStatus');
-  pvBadge.textContent = energyDeviceStatus[pvStatus] || pvStatus;
-  pvBadge.className = `energy-chip is-${pvStatus}`;
-
   const quality = energy.quality || 'not_connected';
-  badge.textContent = energyQualityText[quality] || quality;
+  badge.hidden = quality === 'mixed';
+  badge.textContent = badge.hidden ? '' : energyQualityText[quality] || quality;
   badge.dataset.quality = quality;
 
   const stamp = energy.timestamp ? new Date(energy.timestamp) : null;
@@ -521,9 +532,10 @@ function serverHistoryMetrics() {
       }]);
     }
   }
-  for (const { id } of serverList(latestServerSample.network)) {
+  const networkNames = serverNetworkNames(latestServerSample.network);
+  for (const [id, name] of networkNames) {
     for (const [label, key] of [['接收', 'rx_mbps'], ['发送', 'tx_mbps']]) {
-      metrics.push([`${id} ${label} (Mbps)`, sample => serverList(sample.network).find(nic => nic.id === id)?.[key]]);
+      metrics.push([`${name} ${label} (Mbps)`, sample => serverList(sample.network).find(nic => nic.id === id)?.[key]]);
     }
   }
   return metrics;
@@ -568,15 +580,20 @@ $('serverOpenHistory').onclick = async () => {
 };
 
 function renderStatus(s) {
-  const webPollInput = $('webPollInterval');
+  const firstStatus = !state;
   if (Number.isFinite(s.intervals.web_poll_interval)) {
-    if (!Number.isFinite(state?.intervals.web_poll_interval)) {
-      webPollInput.value = s.intervals.web_poll_interval;
-    }
     setStatusPolling(s.intervals.web_poll_interval);
   }
+  const controlInterval = $('controlInterval');
+  if (!state || Number(controlInterval.value) === state.intervals.control_interval) {
+    controlInterval.value = s.intervals.control_interval;
+  }
+  controlInterval.min = s.sensor_mode === 'simulation' ? '0.1' : '300';
   state = s;
-  renderServerTelemetry(s.server_telemetry);
+  const serverMeter = s.points.find(point =>
+    point.sensor_id === 'DEV_10' && point.measurement === 'power'
+    && point.source === 'hardware' && point.quality === 'ok');
+  renderServerTelemetry(s.server_telemetry, serverMeter?.value);
   renderEnergy(s.energy);
   // 缓存最近一次状态，解决模型晚于状态数据加载的问题。
   window.twinTelemetry = {
@@ -643,8 +660,7 @@ function renderStatus(s) {
    * 数据设置
    * ======================================================== */
   
-  const o = s.observation,
-    c = s.control;
+  const o = s.observation;
 
   
   // 按传感器编号、测量类型和通道读取有效数值。
@@ -676,17 +692,25 @@ function renderStatus(s) {
 
   const hasWorkerErrors = Object.keys(s.worker_errors).length > 0;
   const doorIsOpen = o.door_open === 1;
+  const faultQualities = new Set([
+    'sensor_fault', 'timeout', 'connection_error', 'parse_error', 'modbus_exception',
+  ]);
+  const faultedPoints = s.points.filter(p => faultQualities.has(p.quality));
 
   const connection = $('connection');
+  const doorStatus = $('doorStatus');
+  const pointFaultText = faultedPoints.length
+    ? ` · ${faultedPoints.length} 个测点故障`
+    : '';
+  const observationText = o.healthy
+    ? `● 观测正常${pointFaultText}`
+    : '● 观测异常';
   connection.textContent = hasWorkerErrors
-    ? '● 部分模块故障'
-    : doorIsOpen
-      ? '● 观测异常 · 机房门已打开'
-      : o.healthy
-        ? '● 观测正常'
-        : '● 观测异常';
+    ? `${observationText} · 部分模块故障`
+    : observationText;
   connection.className =
-    hasWorkerErrors || doorIsOpen || !o.healthy ? 'status error' : 'status';
+    hasWorkerErrors || !o.healthy ? 'status error' : 'status';
+  doorStatus.hidden = !doorIsOpen;
 
 
   // 北京时间
@@ -702,59 +726,609 @@ function renderStatus(s) {
 });
   $('runLabel').textContent = '实验 ' + s.run;
   const qualityText = {ok:'正常',waiting:'等待采样',not_installed:'未确认安装',protocol_pending:'协议待补充',channel_pending:'通道待绑定',sensor_fault:'探头断线或故障',stale:'数据过期',disabled:'已停用'};
-  $('deviceRows').innerHTML = s.points.map((p,i) => `<tr><td>${esc(p.sensor_name || p.sensor_id)}<br><small>${esc(p.sensor_id)} / ${p.slave_id}${p.channel ? ' · CH'+p.channel : ''}</small></td><td>${esc(p.measurement)}</td><td>${esc(p.location)}${p.twin ? p.twin.confirmed ? '' : ' · 三维位置待确认' : ' · 三维位置待绑定'}</td><td>${number(p.value,2)} ${esc(p.unit)}<br><small>${p.source === 'hardware' ? '实测' : '模拟'}${p.installed === false ? ' · 安装待确认' : ''}</small></td><td class="${p.quality === 'ok' ? 'ok' : 'bad'}">${esc(qualityText[p.quality] || p.quality)}</td><td>${p.read_at ? new Date(p.read_at).toLocaleTimeString() : '—'} <button type="button" data-point-history="${i}">历史</button></td></tr>`).join('');
+  const measurementText = new Map([
+    ['temperature', '温度'],
+    ['humidity', '湿度'],
+    ['velocity', '风速'],
+    ['co2', '二氧化碳浓度'],
+    ['door', '门磁开关'],
+    ['voltage', '电压'],
+    ['current', '电流'],
+    ['power', '功率'],
+    ['power_factor', '功率因数'],
+    ['frequency', '频率'],
+    ['illuminance', '光照强度'],
+    ['battery_voltage', '电池电压'],
+    ['pv_voltage', 'PV 光伏电压'],
+    ['charge_current', '充电电流'],
+    ['discharge_current', '放电电流'],
+    ['pv_energy_total', '累计发电量'],
+    ['discharge_energy_total', '累计放电量'],
+    ['machine_temperature', '机器温度'],
+    ['fault_code', '故障代码'],
+    ['battery_temperature', '电池温度'],
+    ['battery_soc', '电池电量'],
+    ['battery_strings', '电池串数'],
+    ['charge_stage', '充电状态'],
+    ['discharge_stage', '放电状态'],
+    ['device_type', '设备类型'],
+    ['software_version', '软件版本'],
+    ['max_discharge_current', '最大放电电流'],
+    ['fan_voltage', '风机电压'],
+    ['fan_charge_current', '风机充电电流'],
+    ['fan_charge_status', '风机充电状态'],
+    ['load_duty', '卸荷占空比'],
+    ['battery_alarm', '电池报警'],
+    ['unknown', '未知'],
+  ]);
+  $('deviceRows').innerHTML = s.points.map((p,i) => {
+    const measurement = p.measurement === 'power' && p.protocol === 'site_power_meter'
+      ? '有功功率'
+      : measurementText.get(p.measurement) ?? p.measurement;
+    return `<tr><td>${esc(p.sensor_name || p.sensor_id)}<br><small>${esc(p.sensor_id)} / ${p.slave_id}${p.channel ? ' · CH'+p.channel : ''}</small></td><td>${esc(measurement)}</td><td>${esc(p.location)}${p.twin ? p.twin.confirmed ? '' : '' : ''}</td><td>${number(p.value,2)} ${esc(p.unit)}<br><small>${p.source === 'hardware' ? '' : '模拟'}${p.installed === false ? ' · 安装待确认' : ''}</small></td><td class="${p.quality === 'ok' ? 'ok' : 'bad'}">${esc(qualityText[p.quality] || p.quality)}</td><td>${p.read_at ? new Date(p.read_at).toLocaleTimeString() : '—'} <button type="button" data-point-history="${i}">历史</button></td></tr>`;
+  }).join('');
   if (!$('setpoint').options.length) {
     options('setpoint', s.actions.temperatures, 24);
     options('fan', s.actions.fans, 'Medium');
-    $('samplingInterval').value = s.intervals.sampling_interval;
-    $('controlInterval').value = s.intervals.control_interval;
   }
-  const record = c.last_record || {};
-  const info = {
-    '当前策略': c.policy,
-    // '策略版本': c.version,
-    '自动调度': c.automatic ? '运行' : '停用',
-    // '手动接管': c.manual_override ? '是' : '否',
-    // '保持动作': JSON.stringify(c.action),
-    // 'Modbus 通信': record.communication_success === true ? '已应答' : record.execution_status === 'held' ? '保持上次指令' : record.execution_status || '尚无指令',
-    // '执行确认': c.uncertain ? '状态不确定' : record.execution_status || '尚无确认',
-    // '最后操作来源': record.control_source || '—'
-  };
-  $('controlStatus').innerHTML = Object.entries(info).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  if (isBuiltinPid(selectedControlPolicy()) && !$('pidFan').options.length) loadControlParameters(true);
+  if (firstStatus && isBuiltinRbc(selectedControlPolicy())) loadControlParameters(true);
   renderLiveChart(s);
   renderCx(s);
+  renderControlCenter(s);
+}
+
+const builtinControlNames = {
+  RBC: 'Rule-based',
+  PID: 'PID',
+  MPC: 'MPC',
+  DRL: 'RL'
+};
+const pendingControlAdapters = new Set(['MPC', 'DRL']);
+let controlRequestPending = false;
+let controlStatusOnline = false;
+let controlLogRequest = 0;
+let controlLogSegment = null;
+let nextControlLogAt = 0;
+let controlTrace = null;
+let controlTraceRequest = 0;
+let nextControlTraceAt = 0;
+let controlTraceChart;
+
+function readyPolicy(policy) {
+  return Boolean(policy?.deployed && !pendingControlAdapters.has(policy.name));
+}
+
+function selectedControlPolicy() {
+  return catalog?.policies.find(policy => policy.name === $('controlPolicy').value);
+}
+
+function policySource(policy) {
+  return Object.hasOwn(builtinControlNames, policy.name) && !policy.versions?.some(version => version.version === policy.version)
+    ? '内置' : '导入';
+}
+
+function shortPolicyVersion(version) {
+  return version ? version.slice(0, 12) : '—';
+}
+
+function showControlFacts(id, values) {
+  $(id).innerHTML = Object.entries(values).map(([key, value]) =>
+    '<dt>' + esc(key) + '</dt><dd>' + esc(value ?? '—') + '</dd>'
+  ).join('');
+}
+
+function automaticAvailable(s = state) {
+  if (!s || s.control_enabled === false) return false;
+  if (s.ac_mode === 'cx_ir001') return s.cx_ir001?.automatic_supported === true;
+  return s.cx_ir001?.enabled !== true;
+}
+
+function updateControlButtons() {
+  const online = controlStatusOnline && Boolean(state);
+  const running = online && state.control.automatic === true;
+  const unavailable = !online || !automaticAvailable();
+  $('startAutomatic').textContent = running ? '切换或应用策略' : '启动策略';
+  $('startAutomatic').disabled = unavailable || controlRequestPending || !readyPolicy(selectedControlPolicy());
+  $('automaticAvailability').textContent = !online ? '正在等待实时控制状态。'
+    : unavailable ? '当前设备未启用自动策略控制。' : '';
+  $('deactivatePolicy').disabled = !running || controlRequestPending;
+  const manualBlocked = !online || running || controlRequestPending;
+  $('cxControl').disabled = manualBlocked || state?.cx_ir001?.enabled !== true;
+  $('manualForm').inert = manualBlocked;
+  $('manualModeHint').textContent = running ? '请先停止自动控制，再发送设备指令。' : '';
+  $('manualModeHint').hidden = !running;
+}
+
+function showControlMode(manual) {
+  $('automaticControls').hidden = manual;
+  $('manualControls').hidden = !manual;
+  for (const [id, active] of [['showAutoControls', !manual], ['showManualControls', manual]]) {
+    $(id).setAttribute('aria-pressed', String(active));
+    $(id).classList.toggle('secondary', !active);
+  }
+}
+
+function displayControlAction(action) {
+  if (action?.ac_on === false) return '关机';
+  return action?.T_set == null ? '—' : `${action.T_set} °C / ${action.fan_level ?? '—'}`;
+}
+
+function controlResult(record) {
+  const labels = {
+    held: '保持上次指令',
+    rejected: '已拦截',
+    uncertain: '执行状态不确定',
+    assumed_executed: '控制器已应答，设备状态未确认',
+    simulated_verified: '仿真已确认执行'
+  };
+  const label = labels[record.execution_status] || record.execution_status || '—';
+  return record.error ? `${label} · ${record.error}` : label;
+}
+
+function controlTime(timestamp) {
+  return timestamp ? new Date(timestamp).toLocaleTimeString('zh-CN', {
+    timeZone: 'Asia/Shanghai', hour12: false
+  }) : '—';
+}
+
+function renderControlCenter(s) {
+  const c = s.control;
+  const cx = s.cx_ir001 || {};
+  const manualAvailable = automaticAvailable(s) || cx.enabled === true;
+  const environment = s.ac_mode === 'simulation' ? '仿真' : s.control_enabled !== false || cx.enabled ? '实机' : '仅监测';
+  const mode = c.automatic ? '自动运行中' : c.manual_override ? '手动接管' : manualAvailable ? '指令控制' : '仅监测';
+  const inlet = s.thermal_alarms?.items?.find(item => item.key === 'inlet')?.value;
+  const powers = (s.observation.server_powers || []).filter(value => Number.isFinite(value));
+  $('hvacMode').textContent = mode;
+  // $('hvacTarget').textContent = `运行环境 · ${environment}${cx.enabled || s.ac_mode === 'cx_ir001' ? ' · CX-IR001' : ''}`;
+  $('hvacInlet').textContent = inlet == null ? '—' : `${number(inlet)} °C`;
+  $('hvacPower').textContent = powers.length ? `${number(powers.reduce((sum, value) => sum + value, 0) / 1000, 2)} kW` : '—';
+  $('hvacSetpointLabel').textContent = environment === '实机' ? '最近记录的设定温度' : '空调设定温度';
+  renderControlSetpoint(s);
+  const observationStatus = s.observation.healthy ? '正常' : '系统运行异常';
+  showControlFacts('controlStatus', {
+    '当前策略': c.policy === 'Manual' ? '指令' : `${c.policy} · ${shortPolicyVersion(c.version)}`,
+    '控制权': c.automatic ? '自动策略' : manualAvailable ? '指令控制' : '未启用',
+    '控制周期': c.automatic ? `${s.intervals.control_interval} 秒` : `—`,
+    '运行状态': observationStatus
+  });
+  updateControlButtons();
+  if (!$('hvac').hidden) {
+    drawControlTemperature(s);
+    if (Date.now() >= nextControlTraceAt) updateControlTrace(s);
+    if (s.segment_id !== controlLogSegment || Date.now() >= nextControlLogAt) updateControlLog(s);
+  }
+}
+
+function controlTraceSource(s) {
+  return s.ac_mode === 'cx_ir001' || s.cx_ir001?.enabled === true ? 'cx'
+    : s.sensor_mode === 'simulation' ? 'simulated' : 'hardware';
+}
+
+function renderControlSetpoint(s) {
+  const {action, uncertain} = s.control;
+  const time = Date.parse(s.observation.timestamp);
+  const operations = controlTrace?.source === controlTraceSource(s) ? controlTrace.operations : [];
+  const historySetpoint = traceActionSeries(operations, time, time).latestSetpoint;
+  const steps = s.cx_ir001?.last_command?.steps || [];
+  const cxSetpoint = steps.reduce((value, step) => step.communication_success === true
+    ? setpointAfterStep(value, step) : value, historySetpoint);
+  const setpoint = uncertain || action?.ac_on === false ? null : action?.T_set ?? cxSetpoint;
+  $('hvacSetpoint').textContent = setpoint == null ? '—' : `${setpoint} °C`;
+}
+
+async function updateControlTrace(s) {
+  const source = controlTraceSource(s);
+  const request = ++controlTraceRequest;
+  nextControlTraceAt = Date.now() + 15000;
+  const query = new URLSearchParams({
+    file: source === 'cx' ? 'control_events.csv' : 'actions.csv',
+    limit: '1000'
+  });
+  try {
+    const {rows} = await api('/history?' + query);
+    if (request !== controlTraceRequest || !currentUser) return;
+    controlTrace = {source, operations: traceOperations(rows, source)};
+    if (source === 'cx' && state && controlTraceSource(state) === 'cx'
+        && !state.cx_ir001?.last_command && !cxResponseIsCurrent && !cxBusy) {
+      for (const row of [...rows].reverse()) {
+        if (row.event !== 'cx_ir001_manual' || !Number.isFinite(Date.parse(row.timestamp))) continue;
+        const result = readControlEvent(row);
+        if (!result?.command) continue;
+        showCxResult(result, row.timestamp);
+        break;
+      }
+    }
+    $('hvacTraceStatus').hidden = true;
+    if (state && !$('hvac').hidden) {
+      renderControlSetpoint(state);
+      drawControlTemperature(state);
+    }
+  } catch (error) {
+    if (request !== controlTraceRequest || !currentUser) return;
+    $('hvacTraceStatus').textContent = '控制记录刷新失败 · ' + error.message;
+    $('hvacTraceStatus').hidden = false;
+  }
+}
+
+function readControlEvent(row) {
+  try {
+    return typeof row.details === 'string' ? JSON.parse(row.details) : row.details;
+  } catch {
+    return null;
+  }
+}
+
+function traceOperations(rows, source) {
+  const operations = [];
+  let lastPower, lastFan;
+  for (const row of rows) {
+    if (source === 'cx') {
+      if (!['cx_ir001_manual', 'cx_ir001_strategy'].includes(row.event)) continue;
+      const time = Date.parse(row.timestamp);
+      if (!Number.isFinite(time)) continue;
+      const details = readControlEvent(row);
+      const steps = details?.steps?.filter(step => step.communication_success === true) || [];
+      if (steps.length) operations.push({time, steps});
+      continue;
+    }
+    if (row.simulation_mode !== source || row.communication_success !== true) continue;
+    const time = Date.parse(row.acknowledged_timestamp || row.sent_timestamp || row.requested_timestamp);
+    if (!Number.isFinite(time)) continue;
+    const steps = [];
+    if (typeof row.ac_on === 'boolean' && row.ac_on !== lastPower) steps.push({command: 'power', value: row.ac_on});
+    if (row.ac_on === true) {
+      if (row.fan_level && row.fan_level !== lastFan) steps.push({command: 'fan', value: row.fan_level});
+      if (Number.isFinite(row.T_set)) steps.push({command: 'temp', value: row.T_set});
+    }
+    if (steps.length) operations.push({time, steps});
+    lastPower = row.ac_on;
+    lastFan = row.ac_on === false ? undefined : row.fan_level;
+  }
+  return operations.sort((left, right) => left.time - right.time);
+}
+
+function setpointAfterStep(previous, {command, value}) {
+  if (command === 'temp' && Number.isFinite(value)) return value;
+  if (command === 'fan' || (command === 'power' && (value === 'off' || value === false))) return null;
+  return previous;
+}
+
+function traceActionSeries(operations, start, end) {
+  const setpoints = [];
+  const markers = [];
+  let setpoint = null;
+  let seeded = false;
+  for (const {time, steps} of operations) {
+    if (time > end) break;
+    if (!seeded && time >= start) {
+      if (setpoint !== null && time > start) setpoints.push([start, setpoint]);
+      seeded = true;
+    }
+    const previous = setpoint;
+    for (const step of steps) {
+      const {command, value} = step;
+      setpoint = setpointAfterStep(setpoint, step);
+      if (command === 'fan') {
+        if (time >= start) markers.push({value: [time, '风档'], name: `风档 ${value}`});
+      } else if (command === 'power') {
+        const on = value === 'on' || value === true;
+        if (time >= start) markers.push({value: [time, '开关机'], name: on ? '开机' : '关机'});
+      }
+    }
+    if (time >= start && setpoint !== previous) {
+      if (setpoint === null && previous !== null) setpoints.push([time, previous]);
+      setpoints.push([time, setpoint]);
+    }
+  }
+  if (!seeded && setpoint !== null) setpoints.push([start, setpoint]);
+  if (setpoint !== null && setpoints.at(-1)?.[0] !== end) setpoints.push([end, setpoint]);
+  return {setpoints, markers, latestSetpoint: setpoint};
+}
+
+function drawControlTemperature(s) {
+  const end = Date.parse(s.observation.timestamp);
+  if (!window.echarts || !Number.isFinite(end)) return;
+  const minutes = Number($('hvacTraceRange').value);
+  const start = end - minutes * 60000;
+  const enabled = new Set(Array.from($('hvacTraceMetrics').querySelectorAll('input:checked'), input => input.value));
+  const showOperations = enabled.has('operations');
+  const rows = (s.history || []).filter(row => {
+    const time = Date.parse(row.timestamp);
+    return time >= start && time <= end;
+  });
+  const measurements = field => rows.map(row => [Date.parse(row.timestamp), row[field] ?? null]);
+  const operations = controlTrace?.source === controlTraceSource(s) ? controlTrace.operations : [];
+  const {setpoints, markers} = traceActionSeries(operations, start, end);
+  if (!controlTraceChart) controlTraceChart = window.echarts.init($('hvacTemperatureChart'));
+  const lines = [
+    {key: 'room', name: '机房平均气温', data: measurements('air_temperature'), color: '#6ae5c1'},
+    {key: 'setpoint', name: '空调设定温度（应答记录）', data: setpoints, color: '#ffc27b', step: 'end'},
+    {key: 'supply', name: '出风温度', data: measurements('supply_temperature'), color: '#82b8ff'}
+  ].filter(line => enabled.has(line.key));
+  const series = lines.map(({key, name, data, color, step}) => ({
+    id: key, name, data, step, type: 'line', showSymbol: false,
+    lineStyle: {width: 2, color}, itemStyle: {color}, tooltip: {valueFormatter: value => value == null ? '—' : `${number(value)} °C`}
+  }));
+  if (showOperations) series.push({
+    id: 'operations', name: '设备操作', type: 'scatter', xAxisIndex: 1, yAxisIndex: 1,
+    symbol: 'diamond', symbolSize: 10, itemStyle: {color: '#bba4ff'}, data: markers,
+    tooltip: {trigger: 'item', formatter: point => `${controlTime(point.value[0])}  ${point.name}`}
+  });
+  const timeAxis = {type: 'time', min: start, max: end, splitNumber: 5, axisLine: {lineStyle: {color: '#3a5362'}}};
+  const timeLabels = {color: '#91a5b6', formatter: value => controlTime(value)};
+  controlTraceChart.setOption({
+    grid: [
+      {left: 68, right: 24, top: 24, bottom: showOperations ? 102 : 44},
+      {left: 68, right: 24, height: 40, bottom: 44}
+    ],
+    tooltip: {trigger: 'axis', renderMode: 'richText'},
+    xAxis: [
+      {...timeAxis, gridIndex: 0, show: lines.length > 0, axisLabel: {...timeLabels, show: !showOperations}},
+      {...timeAxis, gridIndex: 1, show: showOperations, axisLabel: timeLabels}
+    ],
+    yAxis: [
+      {type: 'value', gridIndex: 0, show: lines.length > 0, scale: true, axisLabel: {color: '#91a5b6', formatter: '{value} °C'},
+        splitLine: {lineStyle: {color: '#2a3b48'}}},
+      {type: 'category', gridIndex: 1, show: showOperations, data: ['开关机', '风档'], axisLabel: {color: '#91a5b6'},
+        axisTick: {show: false}, axisLine: {show: false}}
+    ],
+    series
+  }, {replaceMerge: ['series']});
+}
+
+for (const id of ['hvacTraceRange', 'hvacTraceMetrics']) {
+  $(id).onchange = () => {
+    if (state) drawControlTemperature(state);
+  };
+}
+
+async function updateControlLog(s) {
+  const request = ++controlLogRequest;
+  controlLogSegment = s.segment_id;
+  nextControlLogAt = Date.now() + 15000;
+  if (!s.segment_id) {
+    $('controlLog').replaceChildren();
+    $('controlLogStatus').textContent = '等待控制段。';
+    return;
+  }
+  const query = new URLSearchParams({file: 'actions.csv', run: s.segment_id, limit: '12'});
+  try {
+    const result = await api('/history?' + query);
+    if (request !== controlLogRequest || !currentUser) return;
+    const sources = {algorithm: '自动策略', web_manual: '网页手动', local_manual: '本地手动',
+      safety_protection: '安全保护', fault_fallback: '故障回退'};
+    $('controlLog').innerHTML = [...result.rows].reverse().map(row => {
+      const values = [controlTime(row.requested_timestamp), sources[row.control_source] || row.control_source,
+        displayControlAction(row), controlResult(row)];
+      return '<tr>' + values.map(value => '<td>' + esc(value) + '</td>').join('') + '</tr>';
+    }).join('');
+    $('controlLogStatus').textContent = result.rows.length ? '' : '当前控制段暂无动作记录。';
+  } catch (error) {
+    if (request !== controlLogRequest || !currentUser) return;
+    $('controlLog').replaceChildren();
+    $('controlLogStatus').textContent = '读取控制记录失败 · ' + error.message;
+  }
 }
 
 async function refreshPolicies() {
+  const previous = selectedControlPolicy();
+  const previousVersion = $('versionSelect').value;
+  const previousTemplate = catalog?.template;
   catalog = await api('/policies');
   const policies = catalog.policies;
-  options('controlPolicy', policies.filter(p => p.deployed).map(p => ({
+  if (catalog.template !== previousTemplate || !$('viewPolicyTemplate').hasAttribute('href')) {
+    setPolicyTemplateLinks(catalog.template);
+  }
+  options('controlPolicy', policies.filter(readyPolicy).map(p => ({
     value: p.name,
-    label: p.name // + (p.deployed ? '' : ' · 未部署')
-  })));
-  options('editPolicy', policies.map(p => p.name));
-  $('policyCatalog').innerHTML = policies.map(p => `<span>${esc(p.name)} · ${p.deployed ? '可用' : '未部署'}</span>`).join('');
-  refreshVersions();
+    label: `${p.name}`
+  })), previous?.name ?? state?.control.policy);
+  const current = selectedControlPolicy();
+  if (!previous || previous.name !== current?.name || previous.version !== current?.version) {
+    loadControlParameters(!previous);
+  }
+  const imported = policies.filter(p => p.versions?.length);
+  options('editPolicy', imported.map(p => p.name));
+  $('policySavedVersions').hidden = !imported.length;
+  refreshVersions(previousVersion);
+  updateControlButtons();
 }
 
-function refreshVersions() {
-  const p = catalog?.policies.find(p => p.name === $('editPolicy').value);
-  options('versionSelect', (p?.versions || []).map(v => ({
+function setPolicyTemplateLinks(template) {
+  const preview = $('viewPolicyTemplate');
+  if (preview.hasAttribute('href')) URL.revokeObjectURL(preview.href);
+  const url = template ? URL.createObjectURL(new Blob([template], {type: 'text/plain;charset=utf-8'})) : '';
+  for (const link of [preview, $('downloadPolicyTemplate')]) {
+    if (url) link.href = url;
+    else link.removeAttribute('href');
+  }
+  $('policyTemplateActions').hidden = !url;
+}
+
+function selectedLibraryPolicy() {
+  return catalog?.policies.find(policy => policy.name === $('editPolicy').value);
+}
+
+function refreshVersions(previousVersion) {
+  const policy = selectedLibraryPolicy();
+  options('versionSelect', (policy?.versions || []).map(v => ({
     value: v.version,
-    label: `${v.created_at} · ${v.version.slice(0, 8)} · ${v.validation_cases.length} 工况通过`
-  })));
-  $('confirmDeploy').checked = false;
+    label: `${v.created_at} · ${shortPolicyVersion(v.version)}`
+  })), previousVersion || policy?.version || '');
+  renderPolicyVersion();
 }
 
-async function refreshSegments() {
-  const r = await api('/runs');
-  const select = $('dataSegment');
-  if (!select) return;
-  const current = select.value;
-  select.innerHTML = '<option value="">全部控制段</option>' + r.runs
-    .map(run => `<option value="${esc(run)}">${esc(run)}</option>`)
-    .join('');
-  select.value = current;
+function renderPolicyVersion() {
+  const policy = selectedLibraryPolicy();
+  const version = policy?.versions?.find(item => item.version === $('versionSelect').value);
+  $('confirmDeploy').checked = false;
+  $('confirmDeploy').disabled = !version;
+  $('deployPolicy').disabled = true;
+  $('useControlPolicy').disabled = !readyPolicy(policy);
+  $('policyVersionReport').textContent = version
+    ? `${version.validation_cases.length} 个工况通过 · 仿真试跑 ${version.closed_loop_validation.duration_seconds} 秒`
+    : policy ? '当前无保存的导入版本。' : '暂无策略。';
+}
+
+function parseControlParameters(text) {
+  const data = JSON.parse(text);
+  if (data === null || Array.isArray(data) || typeof data !== 'object') throw Error('参数必须是 JSON 对象。');
+  return data;
+}
+
+const parameterLabels = {
+  target: '目标温度 °C', deadband: '温度死区 °C', kp: '比例增益',
+  ki: '积分增益', kd: '微分增益', bias: '基准设定温度 °C', integral_limit: '积分限幅',
+  hot_temperature: '偏高时空调设定温度 °C', hot_fan_level: '偏高时风档',
+  cold_temperature: '偏低时空调设定温度 °C', cold_fan_level: '偏低时风档'
+};
+const defaultPidParameters = {kp: 1.2, ki: 0.006, kd: 0, integral_limit: 300};
+const defaultRbcParameters = {
+  target: 26, deadband: 0.5, hot_temperature: 21, hot_fan_level: 'High',
+  cold_temperature: 27, cold_fan_level: 'Low'
+};
+
+function isBuiltinPid(policy) {
+  return policy?.name === 'PID' && policy.version === 'builtin-1';
+}
+
+function isBuiltinRbc(policy) {
+  return policy?.name === 'RBC' && policy.version === 'builtin-1';
+}
+
+function policyFanLabel(fan) {
+  const labels = {Low: '低档', Medium: '中档', High: '高档', Auto: '自动', strong: '强劲', auto: '自动', quiet: '静音'};
+  return labels[fan] || (/^[1-5]$/.test(fan) ? `${fan} 档` : fan);
+}
+
+function defaultControlParameters(policy) {
+  const deployed = policy?.versions?.find(item => item.version === policy.version);
+  if (isBuiltinPid(policy)) return defaultPidParameters;
+  if (isBuiltinRbc(policy)) return defaultRbcParameters;
+  return deployed?.parameters ?? (policy ? {target: 26, deadband: 0.5} : {});
+}
+
+function setControlParameters(policy, values) {
+  const parameters = {...values};
+  renderControlParameterFields(isBuiltinPid(policy) ? {} : parameters);
+  $('controlParams').value = JSON.stringify(parameters, null, 2);
+}
+
+function loadControlParameters(useRunning = false) {
+  const policy = selectedControlPolicy();
+  const current = useRunning && policy && policy.name === state?.control.policy && state.control.version === policy.version
+    ? state.control.parameters : {};
+  const pid = isBuiltinPid(policy);
+  const rbc = isBuiltinRbc(policy);
+  $('pidTargetField').hidden = !pid;
+  $('pidFanField').hidden = !pid;
+  $('pidTarget').disabled = !pid;
+  $('pidFan').disabled = !pid;
+  $('controlAdvanced').hidden = rbc;
+  $('resetRbcParams').hidden = !rbc;
+  $('resetControlParams').disabled = !policy;
+  const defaults = defaultControlParameters(policy);
+  if (pid) {
+    const temperatures = state?.actions.temperatures || [];
+    const fans = state?.actions.fans || [];
+    const preferredFan = fans.includes('Medium') ? 'Medium' : fans.includes('3') ? '3' : fans[0];
+    const target = $('pidTarget');
+    target.value = current.target ?? 26;
+    if (temperatures.length) {
+      target.min = Math.min(...temperatures);
+      target.max = Math.max(...temperatures);
+    }
+    options('pidFan', fans.map(fan => ({value: fan, label: policyFanLabel(fan)})),
+      fans.includes(current.fan_level) ? current.fan_level : preferredFan);
+    setControlParameters(policy, Object.fromEntries(
+      Object.entries(defaults).map(([key, value]) => [key, current[key] ?? value])
+    ));
+  } else {
+    setControlParameters(policy, rbc ? {...defaults, ...current} : Object.keys(current).length ? current : defaults);
+  }
+  showControlFacts('controlPolicyInfo', {
+    '算法': policy ? Object.hasOwn(builtinControlNames, policy.name) ? builtinControlNames[policy.name] : '规则脚本' : '—',
+    '来源': policy ? policySource(policy) : '—',
+    // '版本': shortPolicyVersion(policy?.version)
+  });
+}
+
+function readControlParameters(policy) {
+  const parameters = parseControlParameters($('controlParams').value);
+  if (!isBuiltinPid(policy)) return parameters;
+  for (const [key, value] of Object.entries(parameters)) {
+    if (!Object.hasOwn(defaultPidParameters, key)) {
+      throw Error(`PID 高级参数不支持 ${key}。设定温度和风档请在上方修改。`);
+    }
+    if (!Number.isFinite(value) || (key === 'integral_limit' && value < 0)) {
+      throw Error(`PID 参数 ${key} 无效。`);
+    }
+  }
+  return {
+    ...defaultPidParameters,
+    ...parameters,
+    target: $('pidTarget').valueAsNumber,
+    fan_level: $('pidFan').value
+  };
+}
+
+function renderControlParameterFields(values) {
+  const container = $('controlParameterFields');
+  const rbc = isBuiltinRbc(selectedControlPolicy());
+  const actionSpace = state?.actions;
+  container.replaceChildren();
+  for (const [key, value] of Object.entries(values)) {
+    if (!['string', 'number', 'boolean'].includes(typeof value)) continue;
+    const label = document.createElement('label');
+    label.textContent = parameterLabels[key] || key;
+    const rbcTemperature = rbc && ['hot_temperature', 'cold_temperature'].includes(key);
+    const rbcFan = rbc && ['hot_fan_level', 'cold_fan_level'].includes(key);
+    if (rbcTemperature || rbcFan) {
+      const select = document.createElement('select');
+      select.required = true;
+      const available = (rbcTemperature ? actionSpace?.temperatures : actionSpace?.fans) || [];
+      for (const option of available) {
+        select.add(new Option(rbcTemperature ? String(option) : policyFanLabel(option), option));
+      }
+      if (available.length) {
+        const preferred = rbcTemperature
+          ? available.reduce((best, option) => Math.abs(option - value) < Math.abs(best - value) ? option : best)
+          : available.includes(value) ? value : actionSpace.fan_aliases?.[value];
+        if (available.includes(preferred)) {
+          select.value = preferred;
+          values[key] = rbcTemperature ? Number(select.value) : select.value;
+        } else {
+          select.add(new Option('请选择风档', ''), 0);
+          select.value = '';
+        }
+      }
+      select.onchange = () => {
+        values[key] = rbcTemperature ? Number(select.value) : select.value;
+        $('controlParams').value = JSON.stringify(values, null, 2);
+      };
+      label.append(select);
+      container.append(label);
+      continue;
+    }
+    const input = document.createElement('input');
+    input.type = typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'checkbox' : 'text';
+    if (input.type === 'number') {
+      input.step = 'any';
+      input.required = true;
+      if (rbc && key === 'deadband') input.min = '0';
+    }
+    if (input.type === 'checkbox') input.checked = value;
+    else input.value = value;
+    input.addEventListener('input', () => {
+      if (input.type === 'number' && !Number.isFinite(input.valueAsNumber)) return;
+      values[key] = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value;
+      $('controlParams').value = JSON.stringify(values, null, 2);
+    });
+    label.append(input);
+    container.append(label);
+  }
 }
 
 async function start() {
@@ -767,19 +1341,24 @@ async function start() {
   $('shell').hidden = false;
   await poll();
   await refreshPolicies();
-  await refreshSegments();
   $('policyCode').value = catalog.template;
 }
 
 async function poll() {
   try {
-    renderStatus(await api('/status'));
+    const next = await api('/status');
+    controlStatusOnline = true;
+    renderStatus(next);
     $('connection').removeAttribute('title');
   } catch (e) {
+    controlStatusOnline = false;
+    $('hvacMode').textContent = '状态未连接';
+    updateControlButtons();
     renderServerTelemetry({ quality: 'offline' });
     $('connection').textContent = e.status === 502 ? '数据服务未连接' : e.status === 401 ? '请重新登录' : '网页连接中断';
     $('connection').title = e.message;
     $('connection').className = 'status error';
+    $('doorStatus').hidden = true;
   }
 }
 
@@ -899,52 +1478,81 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = guarded(async (
   document.querySelectorAll('.page').forEach(p => p.hidden = p.id !== b.dataset.page);
   document.querySelectorAll('nav button').forEach(n => n.classList.toggle('active', n === b));
   $('pageTitle').textContent = titles[b.dataset.page];
-  if (b.dataset.page === 'policy') await refreshPolicies();
+  if (b.dataset.page === 'hvac' && state) {
+    renderControlCenter(state);
+    controlTraceChart?.resize();
+  }
   if (b.dataset.page === 'data') await openDataPage();
   if (b.dataset.page === 'monitor' && state) renderLiveChart(state);
 }));
 
 $('manualForm').onsubmit = guarded(async () => {
-  const r = await api('/manual', {
-    action: {
-      T_set: Number($('setpoint').value),
-      fan_level: $('fan').value,
-      ac_on: $('acOn').checked,
-      ac_mode: 'cool'
-    }
+  if (!controlStatusOnline || state.control.automatic) throw Error('请确认设备已连接且自动控制已停止。');
+  await runControlRequest(async () => {
+    const r = await api('/manual', {
+      action: {
+        T_set: Number($('setpoint').value),
+        fan_level: $('fan').value,
+        ac_on: $('acOn').checked,
+        ac_mode: 'cool'
+      }
+    });
+    notice(controlResult(r), ['rejected', 'uncertain'].includes(r.execution_status));
   });
-  notice(`${r.execution_status}${r.error ? ': ' + r.error : ''}`, ['rejected', 'uncertain'].includes(r.execution_status));
-  await poll();
+});
+
+async function runControlRequest(operation) {
+  if (controlRequestPending || cxBusy || cxTemperatureQueue.length) {
+    throw Error('已有控制请求在处理，请等待完成。');
+  }
+  controlRequestPending = true;
+  updateControlButtons();
+  try {
+    await operation();
+  } finally {
+    await poll();
+    controlRequestPending = false;
+    updateControlButtons();
+  }
+}
+
+$('showAutoControls').onclick = () => showControlMode(false);
+$('showManualControls').onclick = () => showControlMode(true);
+$('controlPolicy').onchange = () => {
+  loadControlParameters();
+  updateControlButtons();
+};
+$('controlParams').onchange = guarded(() => {
+  if (!isBuiltinPid(selectedControlPolicy())) {
+    renderControlParameterFields(parseControlParameters($('controlParams').value));
+  }
+});
+$('resetControlParams').onclick = () => {
+  const policy = selectedControlPolicy();
+  setControlParameters(policy, defaultControlParameters(policy));
+};
+$('resetRbcParams').onclick = $('resetControlParams').onclick;
+$('refreshControlLog').onclick = guarded(async () => {
+  if (state) await Promise.all([updateControlLog(state), updateControlTrace(state)]);
 });
 
 $('controlForm').onsubmit = guarded(async () => {
-  if (!state) return notice('正在读取空调控制状态，请稍后再试。', true);
-  if (state.ac_mode !== 'cx_ir001' && (state.control_enabled === false || state.cx_ir001?.enabled === true)) {
-    return notice('当前模式不支持自动控制策略。', true);
-  }
-  const policy = $('controlPolicy').value;
-  if (!policy) return notice('请选择控制策略。', true);
-  if (catalog?.policies.find(item => item.name === policy)?.deployed === false) {
-    return notice('该策略尚未部署，请先在策略管理页部署。', true);
-  }
-  await api('/control', {
-    policy,
-    parameters: JSON.parse($('controlParams').value),
-    automatic: $('automatic').checked
+  if (!controlStatusOnline || !automaticAvailable()) throw Error('当前设备未启用自动策略控制。');
+  const policy = selectedControlPolicy();
+  if (!readyPolicy(policy)) throw Error('请选择可用策略。');
+  const parameters = readControlParameters(policy);
+  const controlInterval = $('controlInterval').valueAsNumber;
+  if (state.ac_mode !== 'simulation' && !window.confirm(`确认在当前实机运行 ${policy.name} · ${shortPolicyVersion(policy.version)}？`)) return;
+  await runControlRequest(async () => {
+    const latest = await api('/policies');
+    const active = latest.policies.find(item => item.name === policy.name);
+    if (!readyPolicy(active) || active.version !== policy.version) {
+      await refreshPolicies();
+      throw Error('可用策略版本已变化，请重新确认。');
+    }
+    await api('/control', {policy: policy.name, parameters, automatic: true, control_interval: controlInterval});
+    notice('已提交自动控制设置');
   });
-  notice('策略与参数已应用');
-  await poll();
-});
-
-$('intervalForm').onsubmit = guarded(async () => {
-  const intervals = {
-    sampling_interval: Number($('samplingInterval').value),
-    control_interval: Number($('controlInterval').value),
-    web_poll_interval: Number($('webPollInterval').value)
-  };
-  const saved = await api('/intervals', intervals);
-  if (Number.isFinite(saved.web_poll_interval)) setStatusPolling(saved.web_poll_interval);
-  notice('周期已更新');
 });
 
 $('disturbanceForm').onsubmit = guarded(async () => {
@@ -958,64 +1566,107 @@ $('disturbanceForm').onsubmit = guarded(async () => {
 
 $('chartMetric').onchange = () => state && renderLiveChart(state);
 
-$('refreshPolicies').onclick = guarded(refreshPolicies);
+function policyAction(operation) {
+  return guarded(async event => {
+    $('policyDrawerMessage').textContent = '';
+    try {
+      await operation(event);
+    } catch (error) {
+      $('policyDrawerMessage').textContent = error.message;
+    }
+  });
+}
 
-$('editPolicy').onchange = refreshVersions;
-
-$('viewSource').onclick = guarded(async () => {
-  $('policyCode').value = (await api('/policies/source?name=' + encodeURIComponent($('editPolicy').value))).source;
-  $('policyName').value = $('editPolicy').value;
-  notice('已载入当前代码；内置类接口供查看，新版本请使用受限 decide(context) 模板。');
+$('openPolicyImport').onclick = policyAction(async () => {
+  const dialog = $('policyDrawer');
+  if (!dialog.open) dialog.showModal();
+  await refreshPolicies();
 });
-
-$('useTemplate').onclick = () => {
-  $('policyCode').value = catalog.template;
+$('closePolicyDrawer').onclick = () => $('policyDrawer').close();
+$('editPolicy').onchange = () => refreshVersions();
+$('versionSelect').onchange = renderPolicyVersion;
+$('confirmDeploy').onchange = () => {
+  $('deployPolicy').disabled = !$('confirmDeploy').checked || !$('versionSelect').value;
+};
+$('useControlPolicy').onclick = () => {
+  const policy = selectedLibraryPolicy();
+  if (!readyPolicy(policy)) return;
+  $('controlPolicy').value = policy.name;
+  loadControlParameters();
+  updateControlButtons();
+  showControlMode(false);
+  $('policyDrawer').close();
+  $('controlPolicy').focus();
 };
 
-$('codeUpload').onchange = guarded(async () => {
+$('useTemplate').onclick = policyAction(() => {
+  if (!catalog?.template) throw Error('接口示例尚未加载。');
+  $('policyCode').value = catalog.template;
+});
+
+$('codeUpload').onchange = policyAction(async () => {
   const f = $('codeUpload').files[0];
+  if (!f) return;
   if (f.size > 16000) throw Error('策略文件超过 16KB');
   $('policyCode').value = await f.text();
   $('policyName').value = f.name.replace(/\.py$/, '').replace(/[^A-Za-z0-9_-]/g, '');
 });
 
-$('configUpload').onchange = guarded(async () => {
+$('configUpload').onchange = policyAction(async () => {
   const f = $('configUpload').files[0];
+  if (!f) return;
   if (f.size > 8000) throw Error('参数文件超过 8KB');
-  $('policyParams').value = JSON.stringify(JSON.parse(await f.text()), null, 2);
+  $('policyParams').value = JSON.stringify(parseControlParameters(await f.text()), null, 2);
 });
 
-$('savePolicy').onclick = guarded(async () => {
-  const v = await api('/policies/save', {
-    name: $('policyName').value,
-    source: $('policyCode').value,
-    parameters: JSON.parse($('policyParams').value)
-  });
-  $('validationReport').textContent = `语法、接口、${v.validation_cases.length} 个工况与 ${v.closed_loop_validation.duration_seconds} 秒虚拟闭环试跑通过。版本 ${v.version}，尚未部署。`;
-  await refreshPolicies();
-  $('editPolicy').value = v.name;
-  refreshVersions();
-  $('versionSelect').value = v.version;
-  notice('新版本已验证并保存，等待人工确认');
+$('savePolicy').onclick = policyAction(async () => {
+  const name = $('policyName');
+  if (!name.value || !name.reportValidity()) throw Error('请输入有效策略名。');
+  $('savePolicy').disabled = true;
+  try {
+    const v = await api('/policies/save', {
+      name: name.value,
+      source: $('policyCode').value,
+      parameters: parseControlParameters($('policyParams').value)
+    });
+    $('validationReport').textContent = `版本 ${shortPolicyVersion(v.version)} 已验证并保存，等待部署。`;
+    await refreshPolicies();
+    $('editPolicy').value = v.name;
+    refreshVersions(v.version);
+    $('policySavedVersions').open = true;
+  } finally {
+    $('savePolicy').disabled = false;
+  }
 });
 
-$('deployPolicy').onclick = guarded(async () => {
+$('deployPolicy').onclick = policyAction(async () => {
   if (!$('confirmDeploy').checked) throw Error('请检查验证结果并勾选人工确认');
-  await api('/policies/deploy', {
-    name: $('editPolicy').value,
-    version: $('versionSelect').value,
-    confirmed: true
-  });
-  await refreshPolicies();
-  notice('版本已部署；可在空调控制页激活');
+  const name = $('editPolicy').value;
+  const version = $('versionSelect').value;
+  if (!version) throw Error('请选择已验证版本。');
+  $('deployPolicy').disabled = true;
+  $('confirmDeploy').disabled = true;
+  try {
+    await runControlRequest(async () => {
+      const fresh = await api('/status');
+      if (fresh.control.automatic && fresh.control.policy === name) {
+        throw Error('该策略正在运行。请先停止自动控制或切换到另一策略，再部署此版本。');
+      }
+      await api('/policies/deploy', {name, version, confirmed: true});
+      await refreshPolicies();
+      $('policyDrawerMessage').textContent = '版本已部署，可带入自动控制。';
+    });
+  } finally {
+    renderPolicyVersion();
+  }
 });
 
 $('deactivatePolicy').onclick = guarded(async () => {
-  await api('/policies/deactivate', {
-    name: $('editPolicy').value
+  if (!controlStatusOnline || !state.control.automatic) return;
+  await runControlRequest(async () => {
+    await api('/policies/deactivate', {name: state.control.policy});
+    notice('已停止自动控制');
   });
-  notice('自动策略已停用，当前空调动作继续保持');
-  await poll();
 });
 
 const dataPalette = ['#6ae5c1', '#5aa9ff', '#f5c85f', '#ff9d6e', '#b18cff', '#9ae66e', '#ef4444', '#18c4d8'];
@@ -1024,13 +1675,17 @@ const co2Series = [
   ['sensor:DEV_29:co2:DEV_29', 'energy:lab.co2_outdoor_ppm'],
 ];
 let dataCatalog = null;
-let dataCatalogSegment = null;
-let dataSelection = new Set();
+let dataCards = null;
+let nextDataCardId = 0;
+const dataOpenGroups = new Set(["server", "ac"]);
+const dataViews = new Map();
+let dataExpandedView = null;
 let dataChartInstances = [];
 let dataLastResponse = null;
 let dataRequestId = 0;
 let dataLiveTimer = null;
 let dataActiveRange = '1h';
+const DATA_SOURCE = 'hardware';
 
 function dataKey(point) {
   return `sensor:${point.sensor_id || point.sensorId}:${point.measurement}:${point.column}`;
@@ -1038,7 +1693,7 @@ function dataKey(point) {
 
 function co2SeriesAliases() {
   const items = new Map(dataCatalog.groups.flatMap(group => group.series.map(item => [item.key, item])));
-  const hardware = $('dataSource').value === 'hardware';
+  const hardware = DATA_SOURCE === 'hardware';
   const aliases = new Map();
   for (const [measured, aggregate] of co2Series) {
     if (items.has(measured) && items.has(aggregate)) {
@@ -1087,92 +1742,158 @@ function dataQueryRange() {
   return {from: new Date(fallbackTo.getTime() - 3600_000), to: fallbackTo};
 }
 
+const defaultDataCards = [
+  {title: '服务器进风温度', role: 'server_inlet_temperature'},
+  {title: '服务器出风温度', role: 'server_outlet_temperature'},
+  {title: '空调回风温度', role: 'return_temperature'},
+  {title: '空调送风温度', role: 'supply_temperature'},
+  {title: '空调设定温度', key: 'control:setpoint'}
+];
+
+function makeDataCard(primary, title) {
+  return {id: ++nextDataCardId, primary, title, keys: new Set(primary ? [primary] : [])};
+}
+
 async function loadDataCatalog() {
-  const segment = $('dataSegment').value;
-  const params = new URLSearchParams();
-  if (segment) params.set('segment_id', segment);
-  const nextCatalog = await api('/catalog' + (segment ? '?' + params : ''));
-  if ($('dataSegment').value !== segment) return false;
-  const previous = (dataCatalog?.groups || []).flatMap(group => group.series)
-    .filter(item => dataSelection.has(item.key) && item.sensor_id);
-  const available = nextCatalog.groups.flatMap(group => group.series);
-  dataSelection = new Set(available.filter(item => dataSelection.has(item.key) ||
-    previous.some(prior => prior.sensor_id === item.sensor_id && prior.measurement === item.measurement)
-  ).map(item => item.key));
+  const nextCatalog = await api('/catalog');
+  if (dataCatalog) return;
   dataCatalog = nextCatalog;
-  dataCatalogSegment = segment;
-  if (nextCatalog.source) $('dataSource').value = nextCatalog.source;
-  if (!dataSelection.size) {
-    const co2Defaults = co2Series.map(([measured, aggregate]) => nextCatalog.source === 'hardware' &&
-      available.some(item => item.key === measured && item.binding_status === 'ready')
-      ? measured : aggregate);
-    const defaults = new Set([
-      'sensor:DEV_19:temperature:DEV_19',
-      'sensor:DEV_19:humidity:DEV_19',
-      ...co2Defaults,
-      'energy:lab.illuminance_lux',
-      'energy:pv.power_w',
-      'energy:battery.soc_pct',
-      'energy:battery.power_w',
-      'energy:bike.power_w',
-      'energy:loads.ac_power_w',
-      'energy:loads.other_it_power_w',
-    ]);
-    let matched = 0;
-    for (const group of dataCatalog.groups) {
-      for (const item of group.series) {
-        if (defaults.has(item.key)) {
-          dataSelection.add(item.key);
-          matched += 1;
-        }
-      }
-    }
-    if (!matched) {
-      for (const group of dataCatalog.groups.slice(0, 2)) {
-        group.series.slice(0, 4).forEach(item => dataSelection.add(item.key));
-      }
-    }
-  }
+  const available = dataCatalog.groups.flatMap(group => group.series);
+  const defaultKey = ({role, key, title}) => key || available.find(item =>
+    item.measurement === 'temperature' && item.role === role && item.binding_status !== 'channel_pending'
+  )?.key || available.find(item =>
+    item.measurement === 'temperature' && (item.label.includes(title.replace('温度', '')) ||
+      (role === 'return_temperature' && item.label.includes('空调进风')))
+  )?.key || null;
+
+  dataCards = defaultDataCards.map(spec => makeDataCard(defaultKey(spec), spec.title));
   renderDataGroups();
-  return true;
+}
+
+function dataGroupMarkup(search, selected, picker) {
+  const aliases = co2SeriesAliases();
+  return dataCatalog.groups.map(group => {
+    const groupId = group.id || group.label;
+    const items = group.series.filter(item => !aliases.has(item.key) &&
+      (!search || `${item.label} ${item.key} ${item.unit} ${item.slave_id ?? ''}`.toLowerCase().includes(search)));
+    if (search && !items.length) return '';
+    return `<details class="data-series-group" data-group-id="${esc(groupId)}"
+      ${search || (!picker && dataOpenGroups.has(groupId)) ? 'open' : ''}>
+      <summary>${esc(group.label)}</summary>
+      ${items.map(item => {
+        const identity = item.slave_id == null ? '' :
+          `${item.sensor_id} · 地址 ${item.slave_id}${item.channel ? ' · CH' + item.channel : ''}`;
+        const pending = item.binding_status === 'protocol_pending' ? ' · 协议待补充' : '';
+        return `<label class="data-series-item">
+          <input type="checkbox" data-series-key="${esc(item.key)}" ${selected.has(item.key) ? 'checked' : ''}>
+          <span>${esc(item.label)}${identity ? `<br><small>${esc(identity + pending)}</small>` : ''}</span>
+          <span class="unit">${esc(item.unit)}</span>
+        </label>`;
+      }).join('') || '<p class="muted">暂无测点</p>'}</details>`;
+  }).join('');
 }
 
 function renderDataGroups() {
   const search = $('dataSearch').value.trim().toLowerCase();
-  const host = $('dataGroups');
   if (!dataCatalog) {
-    host.innerHTML = '<p class="muted">正在加载测点目录…</p>';
+    $('dataGroups').innerHTML = '<p class="muted">正在加载测点目录…</p>';
     return;
   }
   const aliases = co2SeriesAliases();
-  dataSelection = new Set([...dataSelection].map(key => aliases.get(key) || key));
-  host.innerHTML = dataCatalog.groups.map(group => {
-    const items = group.series.filter(item =>
-      !aliases.has(item.key) &&
-      (!search || `${item.label} ${item.key} ${item.unit} ${item.slave_id ?? ''}`.toLowerCase().includes(search))
-    ).sort((a, b) =>
-      Number(b.measurement === 'co2' && b.binding_status === 'ready') -
-      Number(a.measurement === 'co2' && a.binding_status === 'ready')
-    );
-    if (!items.length) return '';
-    return `<section><h3>${esc(group.label)}</h3>${items.map(item => {
-      const identity = item.slave_id == null ? '' :
-        `${item.sensor_id} · 地址 ${item.slave_id}${item.channel ? ' · CH' + item.channel : ''}`;
-      const pending = item.binding_status === 'protocol_pending' ? ' · 协议待补充' : '';
-      return `
-      <label class="data-series-item">
-        <input type="checkbox" data-series-key="${esc(item.key)}" ${dataSelection.has(item.key) ? 'checked' : ''}>
-        <span>${esc(item.label)}${identity ? `<br><small>${esc(identity + pending)}</small>` : ''}</span>
-        <span class="unit">${esc(item.unit)}</span>
-      </label>`;
-    }).join('')}</section>`;
-  }).join('');
+  for (const card of dataCards) {
+    card.primary = aliases.get(card.primary) || card.primary;
+    card.keys = new Set([...card.keys].map(key => aliases.get(key) || key));
+  }
+  $('dataGroups').innerHTML = dataGroupMarkup(search, new Set(dataCards.map(card => card.primary)), false);
 }
 
-function destroyDataCharts() {
-  for (const chart of dataChartInstances) chart.dispose();
-  dataChartInstances = [];
+function disposeDataView(view) {
+  if (!view) return;
+  if (view.chart) {
+    view.chart.dispose();
+    dataChartInstances = dataChartInstances.filter(chart => chart !== view.chart);
+  }
+  view.element.remove();
 }
+
+function makeDataView(card, expanded = false) {
+  const element = document.createElement('section');
+  element.className = expanded ? 'data-chart-expanded' : 'data-chart-card';
+  element.innerHTML = `<div class="data-chart-heading">
+    <h3${expanded ? ' id="dataChartDialogTitle"' : ''}></h3>
+    <div class="data-chart-actions">
+      <details class="data-chart-picker"><summary class="secondary">曲线设置</summary>
+        <div class="data-chart-picker-body">
+          <input type="search" placeholder="搜索测点" aria-label="搜索此图可用曲线">
+          <div class="data-chart-picker-items"></div>
+        </div>
+      </details>
+      <button type="button" class="secondary">${expanded ? '关闭' : '放大'}</button>
+    </div>
+  </div><div class="data-chart"></div>`;
+  element.querySelector('h3').textContent = card.title;
+  const picker = element.querySelector('details');
+  const search = picker.querySelector('input');
+  const list = picker.querySelector('.data-chart-picker-items');
+  const showItems = () => {
+    list.innerHTML = dataGroupMarkup(search.value.trim().toLowerCase(), card.keys, true);
+    if (!search.value.trim()) {
+      for (const input of list.querySelectorAll('input:checked')) input.closest('details').open = true;
+    }
+  };
+  picker.addEventListener('toggle', () => {
+    if (picker.open) showItems();
+  });
+  search.addEventListener('input', showItems);
+  list.addEventListener('change', guarded(async event => {
+    const input = event.target.closest('[data-series-key]');
+    if (!input) return;
+    if (input.checked) card.keys.add(input.dataset.seriesKey);
+    else card.keys.delete(input.dataset.seriesKey);
+    for (const view of [dataViews.get(card.id), dataExpandedView]) {
+      if (view?.card === card) {
+        for (const option of view.picker.querySelectorAll('[data-series-key]')) {
+          option.checked = card.keys.has(option.dataset.seriesKey);
+        }
+      }
+    }
+    await refreshData();
+  }));
+  element.querySelector('button').onclick = expanded
+    ? () => $('dataChartDialog').close() : () => openExpandedDataChart(card);
+  return {card, element, picker, plot: element.querySelector('.data-chart'), chart: null};
+}
+
+function syncDataCards() {
+  const host = $('dataCharts');
+  for (const [id, view] of dataViews) {
+    if (!dataCards.some(card => card.id === id)) {
+      disposeDataView(view);
+      dataViews.delete(id);
+    }
+  }
+  for (const card of dataCards) {
+    if (dataViews.has(card.id)) continue;
+    const view = makeDataView(card);
+    dataViews.set(card.id, view);
+    host.append(view.element);
+  }
+  $('dataChartsEmpty').hidden = dataCards.length > 0;
+}
+
+function openExpandedDataChart(card) {
+  const dialog = $('dataChartDialog');
+  if (dialog.open) return;
+  dataExpandedView = makeDataView(card, true);
+  $('dataExpandedChart').append(dataExpandedView.element);
+  dialog.showModal();
+  renderDataView(dataExpandedView, dataLastResponse);
+}
+
+$('dataChartDialog').addEventListener('close', () => {
+  disposeDataView(dataExpandedView);
+  dataExpandedView = null;
+});
 
 function formatDataValue(value, unit) {
   if (value == null || value === '' || !Number.isFinite(Number(value))) return '—';
@@ -1180,94 +1901,120 @@ function formatDataValue(value, unit) {
   return `${numeric.toLocaleString('zh-CN', {maximumFractionDigits: 2})}${unit ? ` ${unit}` : ''}`;
 }
 
+function insertGapBreaks(points, bucketMs, intervalMs) {
+  if (!Array.isArray(points)) return [];
+  const deltas = [];
+  for (let index = 1; index < points.length; index++) {
+    const delta = points[index].t - points[index - 1].t;
+    if (Number.isFinite(delta) && delta > 0) deltas.push(delta);
+  }
+  deltas.sort((a, b) => a - b);
+  // 使用p90判断画图的间隔
+  const sorted = deltas.slice().sort((a, b) => a - b);
+  // const median = deltas.length ? deltas[Math.floor(deltas.length / 2)] : 0;
+  const median = sorted.length ? sorted[Math.floor((sorted.length - 1) * 0.5)] : 0;
+  const p90 = sorted.length ? sorted[Math.floor((sorted.length - 1) * 0.9)] : median;
+  const baseline = bucketMs > 0 ? bucketMs : intervalMs > 0 ? intervalMs : median;
+  const bucket = Number(bucketMs);
+  const interval = Number(intervalMs);
+  // const baseline = Number.isFinite(bucket) && bucket > 0 ? bucket
+  //   : Number.isFinite(interval) && interval > 0 ? interval
+  //   : median;
+  if (!Number.isFinite(baseline) || baseline <= 0) {
+    return points.map(point => [point.t, point.v]);
+  }
+  // Allow normal polling jitter, but break clearly longer gaps.
+  // const typical = Math.min(median || baseline, baseline * 2);
+  const typical = Math.min(Math.max(median, p90), baseline * 3);
+  // const threshold = Math.max(baseline * 1.5, typical * 1.8);
+  const threshold = Math.max(baseline * 1.5, typical * 2);
+  const data = [];
+  let previous = null;
+  for (const point of points) {
+    if (previous && point.t - previous.t > threshold) {
+      data.push([previous.t + baseline, null]);
+    }
+    data.push([point.t, point.v]);
+    previous = point;
+  }
+  return data;
+}
+
 function renderDataCharts(result) {
-  destroyDataCharts();
-  const host = $('dataCharts');
-  host.innerHTML = '';
-  const groups = new Map();
-  for (const item of result.series) {
-    const unit = item.unit || '数值';
-    if (!groups.has(unit)) groups.set(unit, []);
-    groups.get(unit).push(item);
+  for (const view of dataViews.values()) renderDataView(view, result);
+  if (dataExpandedView) renderDataView(dataExpandedView, result);
+}
+
+function renderDataView(view, result) {
+  if (!view.chart) {
+    view.chart = window.echarts.init(view.plot);
+    dataChartInstances.push(view.chart);
   }
-  if (!groups.size) {
-    host.innerHTML = '<p class="data-chart-empty">请选择左侧测点后查看曲线。</p>';
-    return;
-  }
-  for (const [unit, series] of groups) {
-    const card = document.createElement('section');
-    card.className = 'data-chart-card';
-    const title = document.createElement('h3');
-    title.textContent = unit;
-    const element = document.createElement('div');
-    element.className = 'data-chart';
-    card.append(title, element);
-    host.append(card);
-    const chart = window.echarts.init(element);
-    dataChartInstances.push(chart);
-    const quality = new Map(series.map(item => {
-      const map = new Map();
-      item.points.forEach(point => map.set(point.t, point.q));
-      return [item.label, map];
-    }));
-    chart.setOption({
-      animation: false,
-      color: dataPalette,
-      grid: {left: 58, right: 18, top: 38, bottom: 30},
-      legend: {top: 0, type: 'scroll', textStyle: {color: '#c6e4ea', fontSize: 11}},
-      tooltip: {
-        trigger: 'axis',
-        backgroundColor: '#0b1a24',
-        borderColor: '#2a3b48',
-        textStyle: {color: '#edf4fa'},
-        formatter: params => {
-          if (!params.length) return '';
-          const time = new Date(params[0].value[0]).toLocaleString('zh-CN', {timeZone: 'Asia/Shanghai', hour12: false});
-          return `${time}<br>${params.map(param => {
-            const q = quality.get(param.seriesName)?.get(param.value[0]);
-            return `${param.marker}${esc(param.seriesName)}: ${esc(formatDataValue(param.value[1], unit))}${q ? ` · ${esc(q)}` : ''}`;
-          }).join('<br>')}`;
+  const items = new Map((result?.series || []).map(item => [item.key, item]));
+  const metadata = new Map(dataCatalog.groups.flatMap(group => group.series.map(item => [item.key, item])));
+  const series = [...view.card.keys].map(key => items.get(key) || (metadata.has(key) && {...metadata.get(key), points: []})).filter(Boolean);
+  const units = [...new Set(series.map(item => item.unit || '数值'))].slice(0, 2);
+  if (!units.length) units.push('数值');
+  const quality = new Map(series.map(item => [item.key, new Map(item.points.map(point => [point.t, point.q]))]));
+  const range = dataQueryRange();
+  view.chart.setOption({
+    animation: false,
+    color: dataPalette,
+    grid: {left: 65, right: units.length === 2 ? 65 : 26, top: 49, bottom: 35},
+    legend: {top: 3, type: 'scroll', textStyle: {color: '#c6e4ea', fontSize: 11}},
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: '#0b1a24',
+      borderColor: '#2a3b48',
+      textStyle: {color: '#edf4fa'},
+      formatter: params => {
+        if (!params.length) return '';
+        const time = new Date(params[0].value[0]).toLocaleString('zh-CN', {timeZone: 'Asia/Shanghai', hour12: false});
+        return `${time}<br>${params.map(param => {
+          const q = quality.get(param.seriesId)?.get(param.value[0]);
+          const showQuality = q && q !== 'ok' && q !== 'acknowledged';
+          // return `${param.marker}${esc(param.seriesName)}: ${esc(formatDataValue(param.value[1], items.get(param.seriesId)?.unit))}${q && q !== 'ok' ? ` · ${esc(q)}` : ''}`;
+          return `${param.marker}${esc(param.seriesName)}: ${esc(formatDataValue(param.value[1], items.get(param.seriesId)?.unit))}${showQuality ? ` · ${esc(q)}` : ''}`;
+        }).join('<br>')}`;
+      },
+    },
+    xAxis: {type: 'time', min: range.from.getTime(), max: range.to.getTime(),
+      axisLine: {lineStyle: {color: '#2a3b48'}}, axisLabel: {color: '#91a5b6'}},
+    yAxis: units.map((unit, index) => ({
+      type: 'value', name: unit, position: index === 0 ? 'left' : 'right', scale: true,
+      axisLabel: {color: '#91a5b6', formatter: value => String(Number(Number(value).toPrecision(12)))},
+      nameTextStyle: {color: '#91a5b6'},
+      splitLine: {show: index === 0, lineStyle: {color: '#1e303d'}}
+    })),
+    dataZoom: [{type: 'inside', filterMode: 'none'}],
+    graphic: [{
+      type: 'text', left: 'center', top: 'middle', silent: true,
+      style: {text: series.some(item => item.points.some(point => point.v != null)) ? ''
+        : view.card.keys.size ? '当前范围暂无数据' : '请在曲线设置中选择测点', fill: '#91a5b6'}
+    }],
+    series: series.map((item, index) => {
+      const color = dataPalette[index % dataPalette.length];
+      const rgb = color.slice(1).match(/../g).map(part => parseInt(part, 16)).join(',');
+      return {
+        id: item.key, name: item.label, type: 'line', yAxisIndex: Math.max(0, units.indexOf(item.unit || '数值')),
+        step: item.key === 'control:setpoint' ? 'end' : false,
+        smooth: item.key !== 'control:setpoint', showSymbol: false, connectNulls: false,
+        data: item.key === 'control:setpoint'
+          ? item.points.map(point => [point.t, point.v])
+          : insertGapBreaks(item.points, result?.bucket_ms, result?.interval_ms),
+        lineStyle: {width: 2, color},
+        itemStyle: {color},
+        areaStyle: {
+          origin: 'start',
+          color: new window.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            {offset: 0, color: `rgba(${rgb},0.34)`},
+            {offset: 1, color: `rgba(${rgb},0)`}
+          ])
         },
-      },
-      xAxis: {
-        type: 'time',
-        axisLine: {lineStyle: {color: '#2a3b48'}},
-        axisLabel: {color: '#91a5b6'},
-        splitLine: {show: false},
-      },
-      yAxis: {
-        type: 'value',
-        name: unit,
-        scale: true,
-        axisLabel: {color: '#91a5b6'},
-        nameTextStyle: {color: '#91a5b6'},
-        splitLine: {lineStyle: {color: '#1e303d'}},
-      },
-      dataZoom: [{type: 'inside', filterMode: 'none'}],
-      series: series.map((item, index) => {
-        const color = dataPalette[index % dataPalette.length];
-        const rgb = color.replace('#', '').match(/../g).map(part => parseInt(part, 16)).join(',');
-        return {
-          name: item.label,
-          type: 'line',
-          smooth: true,
-          showSymbol: false,
-          connectNulls: false,
-          sampling: 'lttb',
-          data: item.points.map(point => [point.t, point.v]),
-          lineStyle: {width: 2, color},
-          itemStyle: {color},
-          areaStyle: {
-            color: new window.echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              {offset: 0, color: `rgba(${rgb},0.34)`},
-              {offset: 1, color: `rgba(${rgb},0)`},
-            ]),
-          },
-          emphasis: {focus: 'series'},
-        };
-      }),
-    });
-  }
+        emphasis: {focus: 'series'}
+      };
+    })
+  }, {replaceMerge: ['yAxis', 'series']});
 }
 
 function renderDataTable(result) {
@@ -1286,22 +2033,22 @@ function renderDataTable(result) {
 
 async function refreshData() {
   const request = ++dataRequestId;
-  if ((!dataCatalog || dataCatalogSegment !== $('dataSegment').value) && !await loadDataCatalog()) return;
+  if (!dataCatalog) await loadDataCatalog();
   if (request !== dataRequestId) return;
   if (dataActiveRange !== 'custom') setDataRange(dataActiveRange);
-  const aliases = co2SeriesAliases();
-  const keys = [...new Set([...dataSelection].map(key => aliases.get(key) || key))];
+  syncDataCards();
+  const available = new Set(dataCatalog.groups.flatMap(group => group.series.map(item => item.key)));
+  const keys = [...new Set(dataCards.flatMap(card => [...card.keys]))].filter(key => available.has(key));
   if (!keys.length) {
-    destroyDataCharts();
-    $('dataCharts').innerHTML = '<p class="data-chart-empty">请选择左侧测点。</p>';
+    dataLastResponse = null;
+    renderDataCharts(null);
     $('dataTable').innerHTML = '';
     $('dataStatus').textContent = '未选择测点';
     return;
   }
   const {from, to} = dataQueryRange();
   const query = new URLSearchParams({from: from.toISOString(), to: to.toISOString(), series: keys.join(',')});
-  query.set('source', $('dataSource').value);
-  if ($('dataSegment').value) query.set('segment_id', $('dataSegment').value);
+  query.set('source', DATA_SOURCE);
   $('dataStatus').textContent = '正在查询数据库…';
   try {
     const result = await api('/series?' + query);
@@ -1310,7 +2057,7 @@ async function refreshData() {
     renderDataCharts(result);
     renderDataTable(result);
     const count = result.series.reduce((sum, item) => sum + item.points.length, 0);
-    $('dataStatus').textContent = count ? `显示 ${result.series.length} 条曲线，${count} 个数据点` : '当前范围没有采样记录';
+    $('dataStatus').textContent = count ? '' : '当前范围没有采样记录';
     $('dataUpdated').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', {hour12: false})}`;
   } catch (error) {
     if (request !== dataRequestId) return;
@@ -1319,9 +2066,9 @@ async function refreshData() {
 }
 
 async function openDataPage() {
-  await refreshSegments();
   if (!$('dataFrom').value || !$('dataTo').value) setDataRange('1h');
   await refreshData();
+  dataChartInstances.forEach(chart => chart.resize());
 }
 
 async function navigateToData() {
@@ -1334,18 +2081,14 @@ async function showPointHistory(point) {
   if (!point) return;
   const key = dataKey(point);
   await navigateToData();
-  await refreshSegments();
-  $('dataSegment').value = '';
-  if ((!dataCatalog || dataCatalogSegment !== '') && !await loadDataCatalog()) return;
-  const source = point.fallback ? dataCatalog.source : point.source;
-  if (source) $('dataSource').value = source;
+  if (!dataCatalog) await loadDataCatalog();
   const exists = dataCatalog.groups.some(group => group.series.some(item => item.key === key));
   if (!exists) {
     notice('该测点暂无历史数据接口');
     return;
-    return;
   }
-  dataSelection = new Set([key]);
+  const item = dataCatalog.groups.flatMap(group => group.series).find(item => item.key === key);
+  dataCards = [makeDataCard(key, item.label)];
   renderDataGroups();
   setDataRange('1h');
   await refreshData();
@@ -1372,28 +2115,25 @@ $('dataTo').addEventListener('change', () => {
 });
 $('dataApply').onclick = guarded(refreshData);
 $('dataRefresh').onclick = guarded(refreshData);
-$('dataSource').addEventListener('change', guarded(async () => {
-  renderDataGroups();
-  await refreshData();
-}));
-$('dataSegment').addEventListener('change', guarded(async () => {
-  ++dataRequestId;
-  if (!await loadDataCatalog()) return;
-  const segment = dataCatalog.segment;
-  if (segment?.started_at) {
-    setDataRange('custom', new Date(segment.started_at), segment.ended_at ? new Date(segment.ended_at) : new Date());
+$('dataSearch').addEventListener('input', renderDataGroups);
+$('dataGroups').addEventListener('toggle', event => {
+  const group = event.target;
+  if ($('dataSearch').value.trim() || !group.dataset.groupId || !$('dataGroups').contains(group)) return;
+  if (group.open) dataOpenGroups.add(group.dataset.groupId);
+  else dataOpenGroups.delete(group.dataset.groupId);
+}, true);
+$('dataGroups').addEventListener('change', guarded(async event => {
+  const input = event.target.closest('[data-series-key]');
+  if (!input) return;
+  const key = input.dataset.seriesKey;
+  if (input.checked) {
+    const item = dataCatalog.groups.flatMap(group => group.series).find(item => item.key === key);
+    dataCards.push(makeDataCard(key, item.label));
   } else {
-    setDataRange('1h');
+    dataCards = dataCards.filter(card => card.primary !== key);
   }
   await refreshData();
 }));
-$('dataSearch').addEventListener('input', renderDataGroups);
-$('dataGroups').addEventListener('change', event => {
-  const input = event.target.closest('[data-series-key]');
-  if (!input) return;
-  if (input.checked) dataSelection.add(input.dataset.seriesKey);
-  else dataSelection.delete(input.dataset.seriesKey);
-});
 $('dataLive').addEventListener('change', () => {
   if (dataLiveTimer) clearInterval(dataLiveTimer);
   dataLiveTimer = null;
@@ -1433,6 +2173,8 @@ $('dataExport').onclick = guarded(async () => {
 
 window.addEventListener('resize', () => {
   if (state && !$('monitor').hidden) renderLiveChart(state);
+  if (!$('hvac').hidden) controlTraceChart?.resize();
+  if (!$('data').hidden) dataChartInstances.forEach(chart => chart.resize());
 });
 
 let statusPollTimer;
@@ -1467,6 +2209,9 @@ start().catch(error => {
 // CX-IR001: explicit button clicks only; polling never touches the serial port.
 let cxBusy = false;
 let cxNextTemperatureAt = 0;
+let cxResponseIsCurrent = false;
+
+$('openCxResponse').onclick = () => $('cxResponseDialog').showModal();
 
 function renderCx(s) {
   const cx = s.cx_ir001 || {},
@@ -1475,51 +2220,34 @@ function renderCx(s) {
   const panel = $('cxControl');
   panel.hidden = !useCxPanel;
   $('manualForm').hidden = useCxPanel;
+  $('cxResultDetails').hidden = s.ac_mode !== 'cx_ir001' && !enabled;
 
-  const strategyRange = $('strategyActionRange');
-  if (strategyRange) strategyRange.hidden = s.ac_mode !== 'cx_ir001';
-
-  if (strategyRange && !strategyRange.hidden) {
-    const fanLabels = {
-      strong: '强劲',
-      auto: '自动',
-      quiet: '静音',
-    };
-
-    const temperatures = s.actions.temperatures.join('、');
-    const fans = s.actions.fans
-      .map(fan => fanLabels[fan] || (/^[1-5]$/.test(fan) ? `${fan} 档` : fan))
-      .join('、');
-
-    strategyRange.textContent = `策略可用温度 ${temperatures} °C；风速 ${fans}`;
-  }
-  // const hint = $('manualControlHint');
-  // const message = enabled
-  //   ? '设备指令控制已启用。'
-  //   : useCxPanel
-  //     ? '设备指令控制未启用，需确认控制器的串口、波特率和站号后才能启用。'
-  //     : '停用自动调度，指令仍须通过独立安全检查。';
-  // if (hint.textContent !== message) hint.textContent = message;
-  // if (!enabled && s.control_enabled === false && s.ac_mode !== 'cx_ir001') {
-  //   $('controlStatus').textContent = '实测监测模式 · 空调控制已禁用';
-  // }
-  if (!panel.hidden && !$('cxTemp').options.length) {
+  // $('cxTarget').textContent = enabled ? '目标设备 · CX-IR001' : 'CX-IR001 设备指令未启用。';
+  if (useCxPanel && !$('cxTemp').options.length) {
     options('cxTemp', cx.temperatures || s.actions.temperatures, 24);
   }
-  if (!enabled || s.ac_mode === 'cx_ir001') {
-    if (enabled && cx.last_command && !cxBusy) showCxResult(cx.last_command);
-    return;
-  }
-  $('controlStatus').innerHTML = `
-  <dd class="control-status-message">
-    真实空调：仅手动按钮控制。自动策略未接入。
-  </dd>
-`;
-  $('cxTarget').textContent = ``;
-  if (cx.last_command && !cxBusy) showCxResult(cx.last_command);
+  if (enabled && cx.last_command && !cxBusy) showCxResult(cx.last_command);
 }
 
-function showCxResult(r) {
+function showCxFeedback(command, value, message, details, recordedAt) {
+  const labels = {power: '开关机', temp: '设置温度', fan: '设置风速', mode: '设置模式', light: '设置灯光'};
+  const values = {on: '开启', off: '关闭', auto: '自动', strong: '强劲', quiet: '静音',
+    cool: '制冷', dry: '除湿', fan: '送风', heat: '制热'};
+  const displayValue = command === 'temp' ? `${value} °C`
+    : command === 'fan' && /^[1-5]$/.test(value) ? `${value} 档` : values[value] || value;
+  const timestamp = recordedAt ? new Date(recordedAt).toLocaleString('zh-CN', {
+    timeZone: 'Asia/Shanghai', hour12: false
+  }) : '';
+  cxResponseIsCurrent = !recordedAt;
+  const history = timestamp ? `历史记录 ${timestamp}` : '';
+  $('cxLastOperation').textContent = [labels[command] || command, displayValue, history].filter(Boolean).join(' · ');
+  $('cxFeedback').textContent = message;
+  $('cxResult').textContent = [history, message, details].filter(Boolean).join('\n\n');
+  $('cxResultDetails').hidden = false;
+  $('openCxResponse').disabled = false;
+}
+
+function showCxResult(r, recordedAt) {
   const steps = r.steps || [];
   const fanStep = steps.find(step => step.command === 'fan');
   let message;
@@ -1530,8 +2258,11 @@ function showCxResult(r) {
   } else {
     message = r.communication_success ? '控制器已应答；请观察空调实际效果' : '执行状态不确定：' + (r.error || '未收到有效应答');
   }
-  const details = steps.length ? steps.map(step => `命令：${step.command} = ${step.value}` + `\n结果：${step.communication_success ? '已应答' : '未确认'}` + `\nTX: ${step.tx || ''}\nRX: ${step.rx || ''}`).join('\n\n') : `命令：${r.command} = ${r.value}\nTX: ${r.tx}\nRX: ${r.rx}`;
-  $('cxResult').textContent = message + '\n\n' + details;
+  const formatFrames = record => `TX: ${record.tx || '—'}\nRX: ${record.rx || '—'}`;
+  const details = steps.length ? steps.map(step =>
+    `命令：${step.command} = ${step.value}\n结果：${step.communication_success ? '已应答' : '未确认'}\n${formatFrames(step)}`
+  ).join('\n\n') : `命令：${r.command} = ${r.value}\n${formatFrames(r)}`;
+  showCxFeedback(r.command, r.value, message, details, recordedAt);
 }
 function showCxTemperatureQueue(message = '') {
   const status = $('cxTemperatureQueueStatus');
@@ -1543,16 +2274,18 @@ function showCxTemperatureQueue(message = '') {
 }
 
 async function sendCxCommand(command, value) {
-  $('cxResult').textContent = command === 'temp' ? `正在发送 ${value} °C…` : '正在发送，请勿重复操作…';
+  const pendingDetails = `命令：${command} = ${value}\nTX: —\nRX: —`;
+  showCxFeedback(command, value, '正在发送，请勿重复操作…', pendingDetails);
   try {
     const r = await api('/ac/manual', {
       command,
       value
     });
     showCxResult(r);
+    if (state && !$('hvac').hidden) nextControlTraceAt = 0;
     notice(r.communication_success ? '控制器已应答，请观察实际效果' : r.error || '执行状态不确定', !r.communication_success);
   } catch (e) {
-    $('cxResult').textContent = '请求未完成：' + e.message + '；若已发送，请先检查空调状态，不要立即重试。';
+    showCxFeedback(command, value, '请求未完成：' + e.message + '；若已发送，请先检查空调状态，不要立即重试。', pendingDetails);
     throw e;
   } finally {
     const interval = state?.cx_ir001?.min_action_interval;
@@ -1568,7 +2301,7 @@ async function drainCxTemperatureQueue() {
       const wait = cxNextTemperatureAt - performance.now();
       if (wait > 0) await new Promise(resolve => setTimeout(resolve, Math.ceil(wait)));
       if (!cxTemperatureQueue.length) break;
-      if (!currentUser || state?.cx_ir001?.enabled !== true) {
+      if (!currentUser || !controlStatusOnline || state.control.automatic || state.cx_ir001?.enabled !== true) {
         cxTemperatureQueue.length = 0;
         showCxTemperatureQueue('登录或控制状态已变化，待发送指令已取消。');
         return;
@@ -1589,11 +2322,11 @@ async function drainCxTemperatureQueue() {
 }
 
 for (const button of document.querySelectorAll('[data-cx]')) button.onclick = guarded(async () => {
+  if (!controlStatusOnline || state.control.automatic || controlRequestPending) {
+    throw Error('请确认设备已连接、自动控制已停止且没有正在处理的控制请求。');
+  }
   if (state?.cx_ir001?.enabled !== true) {
-    $('cxResult').textContent = state
-      ? '设备指令控制未启用，确认控制器的串口、波特率和站号后才能发送指令。'
-      : '正在读取空调控制状态，请稍后再试。';
-    return;
+    throw Error('设备指令控制未启用，确认控制器的串口、波特率和站号后才能发送指令。');
   }
   const command = button.dataset.cx;
   if (command === 'temp') {
@@ -1638,6 +2371,5 @@ sidebarToggle.addEventListener('click', () => {
 
   requestAnimationFrame(() => {
     window.dispatchEvent(new Event('resize'));
-    dataChartInstances.forEach(chart => chart.resize());
   });
 });

@@ -23,7 +23,7 @@ from sensor_platform.platform_config import load_settings
 from sensor_platform.policy_manager import TEMPLATE
 
 def main():
-    cfg=deepcopy(load_settings())
+    cfg=deepcopy(load_settings("configs/settings.json"))
     cfg['sensors']['profile']='site' if '--site' in sys.argv else 'legacy'
     cfg["sensor_mode"]=cfg["ac_mode"]="simulation"
     cfg["cx_ir001"]["enabled"]=False
@@ -69,7 +69,7 @@ def main():
             time.sleep(.5)
             status=call('/status');run=status['run']
             if cfg['sensors']['profile']=='site':
-                check('Site registry exposes 57 points; 37 configured readings are simulated',len(status['points'])==57 and sum(p['quality']=='ok' for p in status['points'])==37)
+                check('Site registry exposes 80 points; 37 configured readings are simulated',len(status['points'])==80 and sum(p['quality']=='ok' for p in status['points'])==37)
                 check('Preset PT100 channels produce values; unknown protocols remain empty',all(p['value'] is not None for p in status['points'] if p['sensor_id'].startswith('PT_')) and all(p['value'] is None for p in status['points'] if p['binding_status']=='protocol_pending'))
                 point_history=call('/history?file=readings.csv&sensor_id=DEV_19&measurement=temperature&column=DEV_19&limit=10')['rows']
                 check('Point history filters identity and measurement before limiting',bool(point_history) and all(r['SensorID']=='DEV_19' and r['Measurement']=='temperature' for r in point_history))

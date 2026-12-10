@@ -13,12 +13,40 @@ PROTOCOLS = {
     "zs_pt100": [("temperature", None, "SignMagnitude16", "°C")],  # 所有PT100
     "tastek_co2_v1_6": [("co2", 0x0005, "UInt16", "ppm")],   # CO2浓度
     "door_open_close": [("door", 0x0000, "UInt16", "0关/1开")],    # 门磁开关
+    "xda_4": [("illuminance", 0x0000, "UInt16", "lx", 10.0)],   # 光照强度
     "site_power_meter": [                   # 功率计
         ("voltage", 0x00, "Float32", "V"),
         ("current", 0x02, "Float32", "A"),
         ("power", 0x04, "Float32", "W"),
         ("power_factor", 0x06, "Float32", ""),
         ("frequency", 0x0E, "Float32", "Hz"),
+    ],
+    "mppt": [                               # MPPT 充放电控制器，FC04，连续寄存器 0x0000-0x0013
+        ("battery_voltage", 0x0000, "UInt16", "V", 0.1),
+        ("pv_voltage", 0x0001, "UInt16", "V", 0.1),
+        ("charge_current", 0x0002, "UInt16", "A", 0.1),
+        ("discharge_current", 0x0003, "UInt16", "A", 0.1),
+        ("pv_energy_total", 0x0004, "UInt16", "kWh", 0.1),
+        ("discharge_energy_total", 0x0005, "UInt16", "kWh", 0.1),
+        ("machine_temperature", 0x0006, "UInt16", "°C", 1.0),
+        ("fault_code", 0x0007, "UInt16", "", 1.0),
+        ("battery_temperature", 0x0008, "UInt16", "°C", 1.0),
+        ("battery_soc", 0x0009, "UInt16", "%", 1.0),
+        ("battery_strings", 0x000A, "UInt16", "", 1.0),
+        ("charge_stage", 0x000B, "UInt16", "", 1.0),
+        ("discharge_stage", 0x000C, "UInt16", "", 1.0),
+        ("device_type", 0x000D, "UInt16", "", 1.0),
+        ("software_version", 0x000E, "UInt16", "", 1.0),
+        ("max_discharge_current", 0x000F, "UInt16", "A", 1.0),
+        ("fan_voltage", 0x0010, "UInt16", "V", 0.1),       # 对应动感单车电压
+        ("fan_charge_current", 0x0011, "UInt16", "A", 0.1), # 对应动感单车电流
+        ("fan_charge_status", 0x0012, "UInt16", "", 1.0),
+        ("load_duty", 0x0013, "UInt16", "%", 1.0),
+    ],
+    "coulomb_meter": [                      # 库仑计，FC04
+        ("battery_soc", 0x0000, "UInt16", "%", 1.0),
+        ("battery_voltage", 0x0001, "UInt16", "V", 0.01),
+        ("battery_alarm", 0x0002, "UInt16", "", 1.0),
     ],
 }
 
@@ -77,20 +105,22 @@ class DeviceRegistry:
         for entry, device in self.entries():
             protocol = device.get("protocol")
             definitions = PROTOCOLS.get(protocol, [(entry.get("measurement", "unknown"), None, None, entry.get("unit", ""))])
-            for measurement, register, data_type, unit in definitions:
+            power_meter = protocol == "site_power_meter"
+            for definition in definitions:
+                measurement, register, data_type, unit, *extra = definition
                 channel = entry.get("channel") if protocol == "zs_pt100" else 1
                 if protocol == "zs_pt100" and channel is not None:
                     register = channel - 1
                 reason = ("protocol_pending" if not protocol else "channel_pending" if channel is None else "disabled" if not device["enabled"] else "ready")
-                power_meter = protocol == "site_power_meter"
+                default_scale = -1.0 if protocol == "door_open_close" else 1.0 if power_meter or protocol == "tastek_co2_v1_6" else 0.1
                 rows.append({"id": f"{entry['id']}:{measurement}", "sensor_id": entry["id"],
                              "sensor_name": entry["name"], "location": entry["name"],
                              "measurement": measurement, "unit": unit, "slave_id": device["address"],
                              "channel": channel, "column": entry["id"] if channel in (None, 1) else f"{entry['id']}_CH{channel}",
                              "register_address": register,
-                             "function_code": 4 if power_meter or protocol in ("zs_pt100", "door_open_close") else 3 if protocol else None,
+                             "function_code": 4 if power_meter or protocol in ("zs_pt100", "door_open_close", "mppt", "coulomb_meter") else 3 if protocol else None,
                              "register_count": 2 if power_meter else 1,
-                             "scale_factor": -1.0 if protocol == "door_open_close" else 1.0 if power_meter or protocol == "tastek_co2_v1_6" else 0.1,
+                             "scale_factor": extra[0] if extra else default_scale,
                              "offset": 1.0 if protocol == "door_open_close" else 0.0,
                              "bus": device.get("bus", "sensors"),
                              "data_type": data_type, "protocol": protocol, "binding_status": reason,
@@ -104,7 +134,7 @@ class DeviceRegistry:
         for row in self.describe():
             if row["binding_status"] != "ready" or (mode == "hardware" and not row["installed"]):
                 continue
-            if mode == "simulation" and (row["bus"] == "power_meters" or row["protocol"] == "tastek_co2_v1_6"):
+            if mode == "simulation" and (row["bus"] == "power_meters" or row["protocol"] in ("tastek_co2_v1_6", "mppt", "coulomb_meter", "xda_4")):
                 continue
             points.append(Measurement(
                 sensor_id=row["sensor_id"], sensor_name=row["sensor_name"],

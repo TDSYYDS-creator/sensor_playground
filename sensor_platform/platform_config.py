@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG = "configs/settings.monitor.json"
 DEFAULT_WEB_POLL_INTERVAL = 2
 
 def utcnow():
@@ -19,7 +20,7 @@ def local_path(value):
     return path
 
 def load_settings(path=None):
-    cfg = json.loads(local_path(path or "configs/settings.json").read_text(encoding="utf-8"))
+    cfg = json.loads(local_path(path or DEFAULT_CONFIG).read_text(encoding="utf-8"))
     cfg.setdefault("web_poll_interval", DEFAULT_WEB_POLL_INTERVAL)
     validate_settings(cfg)
     return cfg
@@ -57,14 +58,11 @@ def validate_settings(cfg):
         positive(sensors.get("bus_gap_seconds"), "sensor bus gap", 0.201, 5)
         if type(sensors.get("retries")) is not int or not 0 <= sensors["retries"] <= 3:
             raise ValueError("sensor retries must be 0~3")
-        if cfg["ac_mode"] == "hardware" and sensors["serial_port"].casefold() == cfg["ac"]["serial_port"].casefold():
-            raise ValueError("Sensor collector and legacy AC driver must use distinct serial ports")
         if cfg["sensor_mode"] == "hardware":
             power = cfg.get("power_meters", {})
             port = power.get("serial_port")
             if (not isinstance(port, str) or not port.strip()
-                    or port.casefold() == sensors["serial_port"].casefold()
-                    or (cfg["ac_mode"] == "hardware" and port.casefold() == cfg["ac"]["serial_port"].casefold())):
+                    or port.casefold() == sensors["serial_port"].casefold()):
                 raise ValueError("Power meters need a distinct serial port")
             if (power.get("baudrate"), power.get("bytesize"), power.get("parity"), power.get("stopbits")) != (9600, 8, "E", 1):
                 raise ValueError("Site power meter bus needs 9600 8E1")
@@ -77,16 +75,16 @@ def validate_settings(cfg):
         raise ValueError("cx_ir001.enabled must be boolean")
     if cx.get("enabled"):
         if not site_monitor and (sensor_mode != "simulation" or ac_mode != "simulation"):
-            raise ValueError("CX manual control cannot run alongside the legacy hardware AC driver")
-        if not isinstance(cx.get("port"), str) or not cx["port"].strip():
-            raise ValueError("CX serial port required")
+            raise ValueError("CX manual control cannot run alongside the legacy AC driver")
+        from sensor_platform.ac_control.cx_ir001 import serial_port as cx_serial_port
+        cx_port = cx_serial_port(cx)
         if type(cx.get("address")) is not int or not 1 <= cx["address"] <= 255:
             raise ValueError("CX address must be 1~255")
         if type(cx.get("baudrate")) is not int or cx["baudrate"] <= 0:
             raise ValueError("Invalid CX baudrate")
         positive(cx.get("timeout", 1), "CX timeout", 0.01, 5)
         if site_monitor:
-            port = cx["port"].casefold()
+            port = cx_port.casefold()
             if port == cfg["power_meters"]["serial_port"].casefold():
                 raise ValueError("CX uses 8N1 and cannot share the 8E1 power meter port")
             if port == sensors["serial_port"].casefold():
@@ -137,12 +135,10 @@ def validate_settings(cfg):
             positive(wind.get("scale"), "fan scale", 0.000001, 1000)
     if sensor_mode not in ("simulation", "hardware"):
         raise ValueError("Invalid sensor_mode")
-    if ac_mode not in ("simulation", "hardware") and not site_monitor:
+    if ac_mode not in ("simulation", "disabled", "cx_ir001"):
         raise ValueError("Invalid ac_mode")
     if sensor_mode != ac_mode and not site_monitor:
         raise ValueError("Mixed simulated/hardware experiments are disabled")
-    if ac_mode == "hardware":
-        hardware_gate(cfg)
     for name in ("sampling_interval", "control_interval"):
         positive(cfg[name], name)
     positive(cfg.get("web_poll_interval", DEFAULT_WEB_POLL_INTERVAL), "web_poll_interval", 0.1)

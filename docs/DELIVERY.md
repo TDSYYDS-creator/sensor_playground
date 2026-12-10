@@ -17,7 +17,7 @@
 
 ## 2. 新文件
 
-- 配置/协议：configs/settings.json、sensor_platform/platform_config.py、firmware/known29.json、sensor_platform/action_mapping.py、PROTOCOL_REVIEW.md。
+- 配置/协议：configs/settings.monitor.json、sensor_platform/platform_config.py、firmware/known29.json、sensor_platform/action_mapping.py、PROTOCOL_REVIEW.md。
 - 虚拟物理与通信：sensor_platform/room_environment.py、sensor_platform/ac_simulator.py、sensor_platform/ac_driver.py。
 - 控制：controllers/base/manual/rbc/pid/mpc/drl_controller.py、sensor_platform/control_manager.py、sensor_platform/safety_manager.py。
 - 策略：sensor_platform/policy_manager.py、sensor_platform/policy_worker.py、examples/cooling_policy.py、examples/cooling_policy.json。
@@ -106,7 +106,7 @@ analysis/visualization.ipynb 的 13 个单元已全部执行，验证副本为 r
 
 参考 PROTOCOL_REVIEW.md，已核对用户补充的 V3.9 手册，记录了版本条件和表格笔误。
 在独立固件映射中确认机型、29/60码容量、发射写入值（手册仅示例学习写1）、功能关闭方式和学习码。
-修改 configs/settings.json 的 ac 串口/Slave/4800 8N1 等，传感器仍用 sensor_platform/config.py 的串口与 MEASUREMENTS；使用单独空调USB-RS485转换器。
+空调统一使用 configs/settings.monitor.json 的 cx_ir001.serial_port（默认 COM8、9600 8N1、地址 1）；旧 ac 串口硬件驱动已移除。传感器仍用 sensor_platform/config.py 的串口与 MEASUREMENTS。
 重新审核 safety、温度/风档动作空间、服务器功率范围和独立报警。
 完成全部人工确认、固件 verified_for_hardware、hardware 四项开关及显式环境授权后才允许创建真实串口驱动。
 真实红外应答只能记 assumed_executed、execution_verified=false，不能视为已验证执行。

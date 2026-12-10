@@ -1,6 +1,6 @@
 # 现场传感器注册表与接线
 
-2026-11-30：平台默认使用 `configs/settings.json` 中的 `sensors.profile = "site"`，设备信息集中在 `configs/devices.json`。原有 `config.py` 的 38 设备 / 48 测点仍作为 `legacy` 演示配置保留，不能用作本次现场地址表。
+2026-11-30：平台默认使用 `configs/settings.monitor.json` 中的 `sensors.profile = "site"`，设备信息集中在 `configs/devices.json`。原有 `config.py` 的 38 设备 / 48 测点仍作为 `legacy` 演示配置保留，不能用作本次现场地址表。
 
 ## 资料与实现
 
@@ -26,9 +26,11 @@
 | 25 | 8 路 PT100 变送器 | T1–T8 已绑定 |
 | 26 | 16 路 PT100 变送器 | T1–T7、T9–T11 已绑定 |
 | 28–29 | 室内、室外 CO₂ | COM6 实测，FC03 读取 `0x0005` 的单个 UInt16 寄存器，数值为 ppm |
-| 27、30 | 光伏、光照设备 | 协议待补充 |
+| 27、30 | 光伏、光照设备 | 协议待补充；PV 数据改由地址 32 的 MPPT 提供 |
+| 32 | MPPT 充放电控制器 | COM6 实测，FC04 读取 `0x0000–0x0013`，20 项指标 |
+| 33 | 库仑计 | COM6 实测，FC04 读取 `0x0000–0x0002`，SOC/电压/报警 |
 
-注册表有 24 个总线地址、18 个温度探头，页面列出 57 个测量条目。实测监测模式采集 COM6 上的 39 项读数和 COM7 上的 15 项功率计读数。其余 3 个条目待补充协议。三台功率计使用 FC04 读取高字在前的 Float32，零基地址 `0x00`、`0x02`、`0x04`、`0x06`、`0x0E` 分别对应电压、电流、有功功率、功率因子和频率。
+注册表有 26 个总线地址、18 个温度探头，页面列出 80 个测量条目。实测监测模式采集 COM6 上的普通传感器、MPPT 和库仑计读数，以及 COM7 上的 15 项功率计读数，空调 CX-IR001 控制使用 COM8。其余 3 个条目待补充协议。三台功率计使用 FC04 读取高字在前的 Float32，零基地址 `0x00`、`0x02`、`0x04`、`0x06`、`0x0E` 分别对应电压、电流、有功功率、功率因子和频率。
 
 室外温度不参与室内均温和控制健康判定。墙体温度取地板和玻璃表面测点，空调送风温度取空调出风左右两个测点。未提供功率协议时，不显示虚构功率。
 
@@ -84,19 +86,19 @@
 | CPU 最高 | 服务器遥测 `cpu.packages[].temperature_c` | 85°C 预警 / 95°C 告警 |
 | GPU 最高 | 服务器遥测 `gpus[].gpu_temperature_c` | 80°C 预警 / 85°C 告警 |
 
-CPU/GPU 没有独立三维锚点，只在卡片中显示；进风/出风的原有测点异常时加光环，不再重复放三角。无有效读数、`0xFFFF`、遥测过期或缺少协议时显示“无数据”，不会当成正常。阈值集中在 `configs/settings.json` 的 `alarms.server`，`/status` 返回 `thermal_alarms` 供三维和后续通知复用。
+CPU/GPU 没有独立三维锚点，只在卡片中显示；进风/出风的原有测点异常时加光环，不再重复放三角。无有效读数、`0xFFFF`、遥测过期或缺少协议时显示“无数据”，不会当成正常。阈值集中在 `configs/settings.monitor.json` 的 `alarms.server`，`/status` 返回 `thermal_alarms` 供三维和后续通知复用。
 
 阈值是初始运行值，不是设备规格；ASHRAE 进风限值和 CPU/GPU 厂商上限需在现场基线和安全负责人复核后调整。硬件模式收到有效 PT100 读数后会计算进风和出风告警。
 
 ## 运行配置
 
-默认仍为模拟模式；旧单点 `fan_speed` 串口任务关闭，改由注册表统一采集风速；CX 手动硬件入口默认关闭，避免旧实验的地址 1 / 2 与新表的设备含义冲突。地址表中的控制器地址是 1，空调风速是 8。启用 CX 前应核对现有硬件地址与型号。
+`configs/settings.monitor.json` 为统一运行配置；`configs/settings.json` 仅保留模拟/测试配置。旧单点 `fan_speed` 串口任务关闭，改由注册表统一采集风速。地址表中的控制器地址是 1，空调风速是 8；CX-IR001 已按地址 1 配置在 COM8。
 
-`configs/settings.monitor.json` 使用 COM6 / 9600 / 8N1 和 COM7 / 9600 / 8E1。用 `python launch.py --config configs/settings.monitor.json` 启动实测监测，串口只发送读请求，空调控制禁用。缺少实测时，面板可显示带「模拟」标记的补位值，补位仅用于显示。
+`configs/settings.monitor.json` 使用 COM6 / 9600 / 8N1（普通传感器）、COM7 / 9600 / 8E1（功率计）和 COM8 / 9600 / 8N1（CX-IR001，地址 1）。用 `python launch.py --config configs/settings.monitor.json` 启动实测监测；传感器和功率计总线只发送读请求，CX 控制口只在手动或策略动作时发送写命令。缺少实测时，面板可显示带「模拟」标记的补位值，补位仅用于显示。
 
 SQLite 的 `hardware_samples` 和 `simulated_samples` 视图分别按采样来源查询。运行数据页可选择「实测」或「模拟历史」，图表聚合和 CSV 查询都限定所选来源。
 
-独立命令行 `sensor_simulator` / `polling` 仍用于旧 `config.py` 演示；现场注册表通过 `launch.py` / `platform_service` 运行。当前传感器采集串口与旧空调驱动串口须独立，共用同一物理串口会被拒绝。
+独立命令行 `sensor_simulator` / `polling` 仍用于旧 `config.py` 演示；现场注册表通过 `launch.py` / `platform_service` 运行。当前传感器采集串口与旧空调驱动串口须独立，共用同一物理串口会被拒绝。CX-IR001 使用独立 COM8，不占用传感器总线。
 
 ## 验证
 
@@ -104,4 +106,4 @@ SQLite 的 `hardware_samples` 和 `simulated_samples` 视图分别按采样来�
 - `tests/run_closed_loop.py --site` 验证现场注册表通过模拟 Modbus TCP、Python API、Node 认证代理、CSV 和历史筛选的整条链路；不带参数保留旧演示回归。
 - `web/test_twin_browser.cjs --site` 使用前一步生成的隔离数据，验证设备表、三维数据来源、缺失/零值/过期、标签显隐、历史跳转及移动布局。可用 `PLAYWRIGHT_MODULE` 指定已有 Playwright 安装位置。
 
-COM6 已实测读取风速、温湿度和 18 个 PT100 测点。COM7 已实测读取三台功率计的五项电参量。传感器三维位置和测量精度有待现场验证。
+COM6 已实测读取风速、温湿度和 18 个 PT100 测点；地址 32 的 MPPT 和地址 33 的库仑计也已实测应答。COM7 已实测读取三台功率计的五项电参量。COM8 已配置为 CX-IR001 控制口（9600 / 8N1 / 地址 1），现场应答仍需确认。传感器三维位置和测量精度有待现场验证。

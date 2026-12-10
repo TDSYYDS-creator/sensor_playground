@@ -1,7 +1,7 @@
 """Evaluate server thermal warnings from registry points and server telemetry.
 
 Thresholds are initial operating values, not device specifications.  They live
-in ``configs/settings.json`` under ``alarms.server`` and can be tightened after
+in ``configs/settings.monitor.json`` under ``alarms.server`` and can be tightened after
 a field baseline is available.
 """
 from __future__ import annotations

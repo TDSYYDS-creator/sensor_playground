@@ -15,7 +15,7 @@
 | 目录 / 文件 | 功能与内容 |
 |---|---|
 | **`sensor_platform/`** | **核心业务模块**：传感器采集、数据解析、设备仿真、控制管理、安全检查、数据存储和 Python API 服务；包含 `config.py`、`platform_config.py` |
-| `configs/` | 运行配置目录；`settings.json` 管理端口、采集周期、设备参数、仿真参数和安全阈值 |
+| `configs/` | 运行配置目录；`settings.monitor.json` 为统一运行配置，管理端口、采集周期、设备参数和安全阈值；`settings.json` 仅保留模拟/测试配置 |
 | `controllers/` | 控制算法模块；包含手动控制、RBC、PID，以及 MPC、DRL 接口 |
 | `sensor_platform/ac_control/` | 空调设备控制模块；包含红外控制器通信驱动、网页控制逻辑及使用说明 |
 | `sensor_platform/fan_speed/` | 风速传感器模块；负责读取设备数据、数值换算和记录 |
@@ -112,7 +112,7 @@ python launch.py
 ## 配置和模块关系
 
 ```text
-configs/settings.json + sensor_platform/config.py(保留原测点) + firmware/known29.json
+configs/settings.monitor.json + sensor_platform/config.py(保留原测点) + firmware/known29.json
                           ↓
 RoomEnvironment ← AC 模拟器 :1503 ← ACDriver ← ControlManager ← Manual / RBC / PID
       ↓                                           ↑                  ↑
@@ -125,7 +125,7 @@ RoomEnvironment ← AC 模拟器 :1503 ← ACDriver ← ControlManager ← Manua
 
 两个模拟器在同一 Python 进程共享唯一 `RoomEnvironment`，通过真正的 TCP 请求读取传感器和写入空调。物理更新使用事件循环；采集、控制、对齐、HTTP 服务分属工作线程。上传策略在受限子进程解释执行并设置超时。周期按单调时钟调度，记录采用 UTC；网页展示本地时间。
 
-`configs/settings.json` 集中设置启动周期，单位为秒。
+`configs/settings.monitor.json` 集中设置启动周期，单位为秒。
 
 | 设置 | 默认 | 控制环节 |
 |---|---:|---|
@@ -207,8 +207,8 @@ node --check web/public/app.js
 
 - 依据厂家手册确认固件容量、触发值、PDU 地址、学习码、关闭自动/定时功能的方法；已根据用户补充的 V3.9 手册核对 `firmware/known29.json`，加入适用固件条件、轮换与定时寄存器；启动时关闭并读回验证。手册发射写入值缺少明确示例，触发值 1 仍是待厂家确认的模拟约定，`verified_for_hardware=false`。不含未经确认的 60 组地址。详见 `docs/PROTOCOL_REVIEW.md`。
 - 另建经核对的固件 JSON；按温度和风档顺序学习 27 个码，或调整离散动作配置。动作数超容量会在启动时报错。16–30°C 只是理论范围，默认动作 20–28°C、三档；与现场安全许可无关。
-- 空调独立转换器：修改 `settings.ac` 串口/Slave ID，默认 4800、8N1、Slave 1；传感器沿用 `sensor_platform/config.py` 的串口和 MEASUREMENTS。以后 Wi-Fi 功率计可通过产生统一 Reading 的独立采集适配器接入，当前未实现厂商 Wi-Fi 协议。
-- 重新审核安全限值/回退动作。服务器热状态预警已按进风、出风、CPU/GPU 最高温度实现，并显示在三维机柜顶部；阈值在 `configs/settings.json` 的 `alarms.server`，当前仍是模拟数据，需现场基线和安全负责人复核后再用于实物。配置硬件四项确认均 true，固件 verified_for_hardware=true，并由操作员显式设置 `SENSOR_PLAYGROUND_HARDWARE_AUTH=I_HAVE_VERIFIED_THE_HARDWARE` 后才允许创建串口驱动。混合虚拟/硬件实验当前拒绝。此开关不能替代现场审批和调试。
+- 空调控制：现场统一使用 `configs/settings.monitor.json` 的 `cx_ir001.serial_port`（默认 COM8），旧 `ac` 串口硬件驱动已移除；传感器沿用 `sensor_platform/config.py` 的串口和 MEASUREMENTS。以后 Wi-Fi 功率计可通过产生统一 Reading 的独立采集适配器接入，当前未实现厂商 Wi-Fi 协议。
+- 重新审核安全限值/回退动作。服务器热状态预警已按进风、出风、CPU/GPU 最高温度实现，并显示在三维机柜顶部；阈值在 `configs/settings.monitor.json` 的 `alarms.server`，当前仍是模拟数据，需现场基线和安全负责人复核后再用于实物。配置硬件四项确认均 true，固件 verified_for_hardware=true，并由操作员显式设置 `SENSOR_PLAYGROUND_HARDWARE_AUTH=I_HAVE_VERIFIED_THE_HARDWARE` 后才允许创建串口驱动。混合虚拟/硬件实验当前拒绝。此开关不能替代现场审批和调试。
 
 ## 原有采集工具与测点配置参考
 
@@ -327,7 +327,7 @@ python -m venv .venv
 
 ## 接入真实 RS485 传感器
 
-在 `sensor_platform/config.py` 中把 `communication_mode` 从 `"TCP"` 改为 `"RTU"`。在 Windows 设备管理器中确认转换器的 COM 口，填写 `serial_port`。按设备手册设置 `baudrate`、`bytesize`、`parity`、`stopbits`，按总线实际响应时间调整 `timeout`、`retries` 和 `sampling_interval`。保证同一总线内各设备串口参数匹配，独立设备的从站地址不冲突。通过 USB 转 RS485 转换器连接设备后运行 `sensor_platform/polling.py`；虚拟服务可以停止。
+在 `sensor_platform/config.py` 中把 `communication_mode` 从 `"TCP"` 改为 `"RTU"`。现场平台请改用 `configs/settings.monitor.json` 的 `sensors.serial_port` / `power_meters.serial_port` / `cx_ir001.serial_port`。按设备手册设置 `baudrate`、`bytesize`、`parity`、`stopbits`，按总线实际响应时间调整 `timeout`、`retries` 和 `sampling_interval`。保证同一总线内各设备串口参数匹配，独立设备的从站地址不冲突。通过 USB 转 RS485 转换器连接设备后运行 `sensor_platform/polling.py`；虚拟服务可以停止。
 
 在 `MEASUREMENTS` 中新增一个 `Measurement`，或用 `dataclasses.replace` 调整默认条目。每行配置代表一个测量量。复用同一个 `sensor_id` 可表示同一物理传感器上的温度和湿度。复用 `slave_id` 可表示采集模块上的多个测点。填写手册中的功能码、零基起始地址、数量、类型、字节序和字序；物理值按 `decoded_value * scale_factor + offset` 计算。`Int32`、`UInt32` 和 `Float32` 需配置两个寄存器。`byte_order="little"` 会交换每个 16 位寄存器中的两个字节，`word_order="little"` 会反转两个寄存器的顺序。把未接入的设备设为 `enabled=False`。
 

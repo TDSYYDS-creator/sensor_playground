@@ -30,7 +30,7 @@ from sensor_platform.signal_generator import SignalGenerator,encode_registers
 
 class CoreTests(unittest.TestCase):
     def setUp(self):
-        self.cfg=load_settings()
+        self.cfg=load_settings("configs/settings.json")
         self.mapping=ActionMapping(self.cfg)
         folder=ROOT/'runtime'/'tests';folder.mkdir(parents=True,exist_ok=True)
         self.temp=tempfile.TemporaryDirectory(dir=folder)
@@ -103,6 +103,30 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(pid.compute(ctx).T_set,20)
         for cls in (MPCController,DRLController):
             with self.assertRaises(NotImplementedError): cls(self.mapping).compute(ctx)
+
+    def test_rbc_uses_configured_actions_outside_deadband(self):
+        previous = Action(25, "High")
+        parameters = {
+            "target": 26, "deadband": 0.5,
+            "hot_temperature": 23, "hot_fan_level": "Medium",
+            "cold_temperature": 28, "cold_fan_level": "Low",
+        }
+        context = ControlInput({"air_temperature": 28}, [], previous, utcnow().isoformat(), parameters=parameters)
+        controller = RBCController(self.mapping)
+        self.assertEqual(controller.compute(context), Action(23, "Medium"))
+        context.observation["air_temperature"] = 24
+        self.assertEqual(controller.compute(context), Action(28, "Low"))
+        for temperature in (25.5, 26, 26.5):
+            context.observation["air_temperature"] = temperature
+            self.assertEqual(controller.compute(context), previous)
+
+    def test_pid_uses_configured_target_and_fixed_fan(self):
+        parameters = {"target": 26, "fan_level": "Low", "ki": 0}
+        context = ControlInput({"air_temperature": 26}, [], Action(), utcnow().isoformat(), parameters=parameters)
+        controller = PIDController(self.mapping)
+        self.assertEqual(controller.compute(context), Action(26, "Low"))
+        context.observation["air_temperature"] = 29
+        self.assertEqual(controller.compute(context), Action(22, "Low"))
 
     def test_safety_invalid_timing_and_protection(self):
         s=SafetyManager(self.cfg['safety'],self.mapping)
@@ -192,9 +216,9 @@ class CoreTests(unittest.TestCase):
         with (s.run_dir/'readings.csv').open(encoding='utf-8') as f:
             rows=list(csv.DictReader(f));self.assertEqual(len(rows),48);self.assertNotEqual(rows[0]['ReadTimestamp'],rows[-1]['ReadTimestamp']);self.assertEqual(rows[0]['SimulationMode'],'simulated')
 
-    def test_hardware_gate_and_loopback(self):
+    def test_legacy_ac_hardware_mode_is_rejected_and_simulation_stays_loopback(self):
         cfg=deepcopy(self.cfg);cfg['ac_mode']='hardware'
-        with self.assertRaises(ValueError):validate_settings(cfg)
+        with self.assertRaisesRegex(ValueError,'Invalid ac_mode'):validate_settings(cfg)
         cfg=deepcopy(self.cfg);cfg['ac']['host']='0.0.0.0'
         with self.assertRaises(ValueError):validate_settings(cfg)
 

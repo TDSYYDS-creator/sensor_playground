@@ -26,6 +26,42 @@ class ReadBlock:
     points: list[config.Measurement] = field(default_factory=list)
 
 
+class PollGuard:
+    """Temporarily skip a failed slave so one station cannot stall the whole cycle.
+
+    A failed read is retried after ``skip_seconds``; while skipped its points are
+    reported as ``sensor_fault`` instead of the whole collector waiting forever.
+    """
+
+    def __init__(self, failure_limit=1, skip_seconds=300):
+        self.failure_limit = max(1, int(failure_limit))
+        self.skip_seconds = max(0.0, float(skip_seconds))
+        self.failures = {}
+        self.skip_until = {}
+        self._newly_skipped = set()
+
+    def skipping(self, slave_id, now=None):
+        now = time.monotonic() if now is None else now
+        return self.skip_until.get(slave_id, 0.0) > now
+
+    def record_failure(self, slave_id, now=None):
+        now = time.monotonic() if now is None else now
+        count = self.failures.get(slave_id, 0) + 1
+        self.failures[slave_id] = count
+        if count >= self.failure_limit and not self.skipping(slave_id, now):
+            self.skip_until[slave_id] = now + self.skip_seconds
+            self._newly_skipped.add(slave_id)
+
+    def record_success(self, slave_id):
+        self.failures.pop(slave_id, None)
+        self.skip_until.pop(slave_id, None)
+
+    def take_new_skips(self):
+        skipped = set(self._newly_skipped)
+        self._newly_skipped.clear()
+        return skipped
+
+
 def build_read_plan(points):
     """按从站和功能码合并连续范围，不跨过空洞或超出单请求上限。"""
     ordered = sorted(points, key=lambda point: (point.slave_id, point.function_code, point.register_address))
@@ -46,10 +82,18 @@ def build_read_plan(points):
     return blocks
 
 
-def poll_once(client, blocks):
+def poll_once(client, blocks, guard=None):
     readings = []
     failed = set()
+    bus_down = False
     for block in blocks:
+        finished_at = datetime.now(timezone.utc)
+        if bus_down:
+            readings.extend(Reading(point, None, finished_at, "sensor_fault") for point in block.points)
+            continue
+        if guard is not None and guard.skipping(block.slave_id):
+            readings.extend(Reading(point, None, finished_at, "sensor_fault") for point in block.points)
+            continue
         try:
             registers = client.read_registers(
                 block.slave_id, block.function_code, block.start, block.end - block.start
@@ -57,9 +101,17 @@ def poll_once(client, blocks):
         except ReadError as exc:
             finished_at = datetime.now(timezone.utc)
             failed.add(block.slave_id)
+            if guard is not None:
+                guard.record_failure(block.slave_id)
+            if exc.quality == "connection_error":
+                # The whole port is unavailable; do not make one failed
+                # reconnect attempt per slave in the same cycle.
+                bus_down = True
             readings.extend(Reading(point, None, finished_at, exc.quality) for point in block.points)
             continue
 
+        if guard is not None:
+            guard.record_success(block.slave_id)
         read_at = datetime.now(timezone.utc)
         for point in block.points:
             index = point.register_address - block.start
@@ -76,6 +128,7 @@ def run(client, points, storage, cycles):
     if not math.isfinite(interval) or interval <= 0:
         raise ValueError("采集间隔必须为有限正数")
     blocks = build_read_plan(points)
+    guard = PollGuard()
     device_count = len({block.slave_id for block in blocks})
     next_start = time.monotonic()
     completed = 0
@@ -85,7 +138,7 @@ def run(client, points, storage, cycles):
             time.sleep(remaining)
         started = time.monotonic()
         timestamp = datetime.now(timezone.utc)
-        readings, failed = poll_once(client, blocks)
+        readings, failed = poll_once(client, blocks, guard)
         storage.append_cycle(timestamp, readings)
         finished = time.monotonic()
         elapsed = finished - started

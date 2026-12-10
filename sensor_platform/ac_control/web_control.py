@@ -1,7 +1,7 @@
 """CX-IR001 manual commands and strategy actions using one lazy serial owner."""
 import threading
 import time
-from sensor_platform.ac_control.cx_ir001 import Controller, fan_key, mode_key, light_value
+from sensor_platform.ac_control.cx_ir001 import Controller, fan_key, mode_key, light_value, serial_port
 
 
 METHODS = {"power": "set_power", "temp": "set_temperature", "fan": "set_fan",
@@ -25,8 +25,8 @@ class WebACControl:
 
     def status(self):
         with self.lock:
-            return {"enabled": self.cfg.get("enabled") is True, "port": self.cfg.get("port"),
-                    "baudrate": self.cfg.get("baudrate", 9600), "address": self.cfg.get("address", 2),
+            return {"enabled": self.cfg.get("enabled") is True, "port": self.cfg.get("serial_port") or self.cfg.get("port"),
+                    "baudrate": self.cfg.get("baudrate", 9600), "address": self.cfg.get("address", 1),
                     "min_action_interval": self.safety["min_action_interval"],
                     "temperatures": list(range(max(16, int(self.safety["min_temperature"])), min(30, int(self.safety["max_temperature"])) + 1)),
                     "last_command": self.last, "automatic_supported": False}
@@ -98,7 +98,7 @@ class WebACControl:
     def _run_commands(self, commands, result):
         try:
             if commands and self.device is None:
-                self.device = self.factory(self.cfg["port"], self.cfg.get("baudrate", 9600),
+                self.device = self.factory(serial_port(self.cfg), self.cfg.get("baudrate", 9600),
                                            self.cfg.get("address", 2), timeout=self.cfg.get("timeout", 1))
             previous = None
             for command, value in commands:

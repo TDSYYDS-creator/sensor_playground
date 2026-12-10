@@ -1,5 +1,4 @@
-# param([string]$Config = "configs/settings.json")
-param([string]$Config = "configs/settings.monitor.json")   # 默认是实测模式
+param([string]$Config = "configs/settings.monitor.json")   # 默认使用实测配置
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 $ProjectPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"

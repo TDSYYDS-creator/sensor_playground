@@ -56,7 +56,7 @@ class Tests(unittest.TestCase):
             self.assertIn('108,10.8,m/s,ok',sensor.path.read_text(encoding='utf-8'))
 
     def test_transaction_gap(self):
-        bus=SharedBus({'port':'COM7','baudrate':9600},Fake)
+        bus=SharedBus({'serial_port':'COM7','baudrate':9600},Fake)
         with patch('sensor_platform.rs485_bus.time.monotonic',return_value=10), patch('sensor_platform.rs485_bus.time.sleep') as sleep:
             bus.last_finished=10
             bus.device(1).read_register(0)
@@ -64,7 +64,7 @@ class Tests(unittest.TestCase):
 
     def test_one_connection_for_concurrent_addresses(self):
         Fake.instances=[]
-        bus=SharedBus({'port':'COM7','baudrate':9600},Fake)
+        bus=SharedBus({'serial_port':'COM7','baudrate':9600},Fake)
         d1,d2=bus.device(1),bus.device(2)
         errors=[]
         def run(d):
@@ -78,7 +78,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(d1.last_tx[0],1);self.assertEqual(d2.last_tx[0],2)
 
     def test_unverified_raw_is_not_meters_per_second(self):
-        bus=SharedBus({'port':'COM7','baudrate':9600},Fake)
+        bus=SharedBus({'serial_port':'COM7','baudrate':9600},Fake)
         with tempfile.TemporaryDirectory() as folder:
             sensor=FanSpeedSensor(bus,{'address':1,'register':0,'interval':5,'protocol_confirmed':False},Path(folder))
             row=sensor.poll()

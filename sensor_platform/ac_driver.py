@@ -1,22 +1,15 @@
-"""One owner and one interface for TCP simulation / explicitly authorized RTU."""
+"""One owner and one interface for the TCP simulation AC endpoint."""
 import threading
-from pymodbus.client import ModbusTcpClient, ModbusSerialClient
-from sensor_platform.platform_config import hardware_gate
+from pymodbus.client import ModbusTcpClient
 
 class ACDriver:
     def __init__(self, settings, mapping):
         self.cfg, self.mapping = settings, mapping
         ac = settings["ac"]
         self.lock = threading.RLock()
-        if settings["ac_mode"] == "hardware":
-            hardware_gate(settings)
-            if not mapping.profile.get("verified_for_hardware"):
-                raise ValueError("Firmware profile has not been verified for hardware")
-            self.client = ModbusSerialClient(ac["serial_port"], baudrate=ac["baudrate"], bytesize=ac["bytesize"], parity=ac["parity"], stopbits=ac["stopbits"], timeout=ac["timeout"], retries=0)
-        else:
-            if ac["host"] not in ("127.0.0.1", "localhost", "::1"):
-                raise ValueError("Simulation must use loopback")
-            self.client = ModbusTcpClient(ac["host"], port=ac["port"], timeout=ac["timeout"], retries=0)
+        if ac["host"] not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError("Simulation must use loopback")
+        self.client = ModbusTcpClient(ac["host"], port=ac["port"], timeout=ac["timeout"], retries=0)
         self.initialized = False
 
     def write(self, address, value):

@@ -1,7 +1,7 @@
 """One physical serial owner; a lock covers the entire request and reply."""
 import threading
 import time
-from sensor_platform.ac_control.cx_ir001 import Controller
+from sensor_platform.ac_control.cx_ir001 import Controller, serial_port
 
 
 class SharedBus:
@@ -21,7 +21,7 @@ class SharedBus:
             device.last_tx = device.last_rx = b''
             try:
                 if self.connection is None:
-                    self.connection = self.factory(self.cfg['port'], self.cfg['baudrate'], device.address,
+                    self.connection = self.factory(serial_port(self.cfg), self.cfg['baudrate'], device.address,
                                                    timeout=self.cfg.get('timeout', 1))
                 self.connection.address = device.address
                 return self.connection._exchange(function, register, value)

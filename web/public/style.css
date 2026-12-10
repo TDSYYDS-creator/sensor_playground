@@ -8,6 +8,84 @@
   --accent: #6ae5c1;
 }
 
+/* Control center and the strategy drawer. */
+.hvac-overview,
+.hvac-workbench-grid,
+.hvac-param-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.hvac-overview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.hvac-workbench-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 24px; }
+.hvac-param-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+
+.hvac-overview .panel { padding: 14px 18px; }
+.hvac-overview span { color: var(--muted); display: block; }
+.hvac-overview strong { color: var(--accent); font-size: 21px; }
+.hvac-workbench .section-heading p { margin: 0; }
+.hvac-tabs { display: flex; gap: 8px; margin: 16px 0; }
+.hvac-runtime { border-inline-start: 1px solid var(--line); padding-inline-start: 24px; }
+.hvac-workbench h3, .policy-drawer h3 { margin: 0 0 10px; }
+.hvac-workbench .actions, .policy-drawer .actions { flex-wrap: wrap; }
+.hvac-facts { margin: 8px 0 14px; overflow-wrap: anywhere; }
+.hvac-advanced { margin: 12px 0; }
+.hvac-advanced summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
+.hvac-remote { display: grid; gap: 8px; }
+.hvac-remote-row { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
+.hvac-remote-row label, .hvac-param-grid label { margin: 0; }
+.hvac-remote-row label { flex: 1; min-width: 112px; }
+#cxControl { min-width: 0; margin: 0; padding: 0; border: 0; }
+#cxResult { white-space: pre-wrap; overflow-wrap: anywhere; }
+#hvacTemperatureChart { height: 350px; min-width: 0; }
+.hvac-trace-controls, #hvacTraceMetrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 16px;
+}
+.hvac-trace-controls > label { min-width: 130px; }
+.hvac-trace-controls label { margin: 0; }
+#hvacTraceMetrics { border: 0; margin: 0; padding: 0; min-width: 0; }
+#hvacTraceMetrics legend { color: var(--muted); margin-bottom: 4px; }
+#hvacTraceMetrics label { display: inline-flex; align-items: center; gap: 6px; }
+#hvacTraceMetrics input { width: auto; margin: 0; }
+#hvacTraceMetrics input[value="room"] { accent-color: #6ae5c1; }
+#hvacTraceMetrics input[value="setpoint"] { accent-color: #ffc27b; }
+#hvacTraceMetrics input[value="supply"] { accent-color: #82b8ff; }
+#hvacTraceMetrics input[value="operations"] { accent-color: #bba4ff; }
+
+.policy-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(640px, 100%);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100%;
+  padding: 24px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  overflow: auto;
+}
+
+.policy-drawer::backdrop { background: #0009; }
+.policy-drawer-section { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
+.policy-drawer #policyTemplateActions a { padding: 8px 12px; border-radius: 6px; text-decoration: none; }
+.policy-drawer #policyDrawerMessage { min-height: 1.65em; }
+
+@media (max-width: 900px) {
+  .hvac-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hvac-workbench-grid { grid-template-columns: minmax(0, 1fr); }
+  .hvac-runtime { border-inline-start: 0; padding-inline-start: 0; border-top: 1px solid var(--line); padding-top: 14px; }
+}
+
+@media (max-width: 520px) {
+  .hvac-overview, .hvac-param-grid { grid-template-columns: minmax(0, 1fr); }
+  .policy-drawer { padding: 16px; }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -289,6 +367,10 @@ h2 {
 
 .status.error {
   color: #ffac83;
+}
+
+.status.warning {
+  color: #ffca96;
 }
 
 small {
@@ -723,21 +805,6 @@ p {
   color: #7f9bad;
   font-size: 10px;
   white-space: nowrap;
-}
-
-.energy-chip {
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: #183c38;
-  color: var(--accent);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-.energy-chip.is-offline,
-.energy-chip.is-unknown {
-  background: #2b2418;
-  color: #f0c27a;
 }
 
 .energy-value {
@@ -1213,8 +1280,8 @@ footer {
 .data-layout { display: grid; grid-template-columns: minmax(210px, 280px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .data-series-panel { position: sticky; top: 14px; max-height: 72vh; overflow: auto; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: #101d27; }
 .data-series-panel input { width: 100%; margin-bottom: 10px; }
-.data-series-groups h3 { margin: 13px 0 6px; color: var(--ink); font-size: 12px; letter-spacing: .04em; }
-.data-series-groups h3:first-of-type { margin-top: 0; }
+.data-series-group { border-bottom: 1px solid var(--line); padding: 6px 0; }
+.data-series-group summary { color: var(--ink); cursor: pointer; padding: 3px 4px; }
 .data-series-item { display: flex; align-items: center; gap: 7px; margin: 4px 0; padding: 5px 6px; border-radius: 5px; color: var(--muted); font-size: 12px; cursor: pointer; }
 .data-series-item:hover { background: #172936; color: var(--ink); }
 .data-series-item input { width: auto; margin: 0; }
@@ -1223,6 +1290,14 @@ footer {
 .data-charts { display: grid; gap: 14px; }
 .data-chart-card { border: 1px solid var(--line); border-radius: 9px; background: #101d27; padding: 12px 14px; }
 .data-chart-card h3 { margin: 0 0 4px; font-size: 13px; color: var(--ink); }
+.data-chart-heading, .data-chart-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.data-chart-heading { position: relative; justify-content: space-between; margin-bottom: 4px; }
+.data-chart-picker > summary { padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+.data-chart-actions button { padding: 6px 10px; }
+.data-chart-picker-body { position: absolute; top: calc(100% + 6px); inset-inline-end: 0; z-index: 12; width: min(300px, 100%); max-height: min(390px, 50vh); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.data-chart-picker-body input[type="search"] { width: 100%; margin-bottom: 4px; }
+.data-chart-dialog { width: min(1100px, 94vw); }
+.data-chart-dialog .data-chart { height: min(580px, 68vh); }
 .data-chart { width: 100%; height: 260px; }
 .data-chart-empty { padding: 20px; color: var(--muted); font-size: 12px; }
 #dataStatus { margin: 12px 0; }

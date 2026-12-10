@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import threading
@@ -17,6 +18,7 @@ from pymodbus.server import ModbusTcpServer
 from Servers.telemetry import LOG_PATH, simulated_sample
 from sensor_platform import config
 from sensor_platform.ac_driver import ACDriver
+from sensor_platform.ac_control.cx_ir001 import serial_port
 from sensor_platform.ac_control.web_control import WebACControl
 from sensor_platform.rs485_bus import CollectorBusDevice, SharedBus
 from sensor_platform.fan_speed.sensor import FanSpeedSensor
@@ -29,9 +31,9 @@ from sensor_platform.device_registry import DeviceRegistry
 from sensor_platform.energy_simulator import simulated_energy
 from sensor_platform.platform_storage import PlatformStorage
 from sensor_platform.modbus_client import ModbusClient
-from sensor_platform.platform_config import ROOT, load_settings, positive, utcnow
+from sensor_platform.platform_config import DEFAULT_CONFIG, ROOT, load_settings, positive, utcnow
 from sensor_platform.policy_manager import PolicyManager, TEMPLATE
-from sensor_platform.polling import build_read_plan, poll_once
+from sensor_platform.polling import PollGuard, build_read_plan, poll_once
 from sensor_platform.room_environment import RoomEnvironment
 from sensor_platform.safety_manager import SafetyManager
 from sensor_platform.server_metrics import read_samples
@@ -40,6 +42,7 @@ from sensor_platform.signal_generator import SignalGenerator
 from sensor_platform.thermal_alarms import evaluate_server_alarms
 
 CSV_FILES=set(MEASUREMENT_FILES.values())|{"fan_speed_raw.csv","readings.csv","actions.csv","control_events.csv","aligned_dataset.csv"}
+MAX_SERIES_POINTS=800
 
 class Runtime:
     def __init__(self,cfg):
@@ -75,7 +78,7 @@ class Runtime:
         cx = cfg.get("cx_ir001", {})
         shared_cx = (
             site_ac and cx.get("enabled") is True
-            and cx["port"].casefold() == cfg["sensors"]["serial_port"].casefold()
+            and serial_port(cx).casefold() == cfg["sensors"]["serial_port"].casefold()
         )
         self.sensor_client = ModbusClient(cfg) if shared_cx else None
         self.bus=SharedBus(cx) if cfg.get("fan_speed",{}).get("enabled") else None
@@ -111,6 +114,12 @@ class Runtime:
             self.active_parameters,config_hash=self.config_hash,device_hash=self.device_hash,
         )
 
+    def _validated_control_interval(self, value):
+        interval = positive(value, "control_interval", 0.1)
+        if not self.environment and interval < 300:
+            raise ValueError("Short intervals only permitted in simulation")
+        return interval
+
     def energy_telemetry(self, readings=None, display_fallback=False):
         now=utcnow()
         readings=list(self.readings if readings is None else readings)
@@ -128,10 +137,46 @@ class Runtime:
         co2=point_value("DEV_28","co2")
         outdoor_co2=point_value("DEV_29","co2")
         light=point_value("DEV_30","illuminance")
-        pv_power=point_value("DEV_27","power")
         ac_power=point_value("DEV_09","power")
         server_power=point_value("DEV_10","power")
-        reserve_power=point_value("DEV_11","power")
+        other_it_power=point_value("DEV_11","power")
+
+        mppt_pv_voltage=point_value("DEV_32","pv_voltage")
+        mppt_battery_voltage=point_value("DEV_32","battery_voltage")
+        mppt_charge_current=point_value("DEV_32","charge_current")
+        mppt_discharge_current=point_value("DEV_32","discharge_current")
+        mppt_pv_energy=point_value("DEV_32","pv_energy_total")
+        mppt_discharge_energy=point_value("DEV_32","discharge_energy_total")
+        mppt_machine_temperature=point_value("DEV_32","machine_temperature")
+        mppt_battery_temperature=point_value("DEV_32","battery_temperature")
+        mppt_battery_soc=point_value("DEV_32","battery_soc")
+        mppt_fault_code=point_value("DEV_32","fault_code")
+        mppt_charge_stage=point_value("DEV_32","charge_stage")
+        mppt_discharge_stage=point_value("DEV_32","discharge_stage")
+        mppt_fan_voltage=point_value("DEV_32","fan_voltage")
+        mppt_fan_current=point_value("DEV_32","fan_charge_current")
+        mppt_fan_status=point_value("DEV_32","fan_charge_status")
+        coulomb_soc=point_value("DEV_33","battery_soc")
+        coulomb_voltage=point_value("DEV_33","battery_voltage")
+        coulomb_alarm=point_value("DEV_33","battery_alarm")
+
+        # PV 功率由 MPPT 的 PV 电压和充电电流计算；动感单车功率由风机电压/电流计算。
+        pv_power = (mppt_pv_voltage * mppt_charge_current
+                    if mppt_pv_voltage is not None and mppt_charge_current is not None
+                    else point_value("DEV_27", "power"))
+        bike_power = (mppt_fan_voltage * mppt_fan_current
+                      if mppt_fan_voltage is not None and mppt_fan_current is not None
+                      else None)
+        battery_soc = coulomb_soc if coulomb_soc is not None else mppt_battery_soc
+        battery_voltage = coulomb_voltage if coulomb_voltage is not None else mppt_battery_voltage
+        battery_power = None
+        if battery_voltage is not None and (mppt_charge_current is not None or mppt_discharge_current is not None):
+            battery_power = battery_voltage * ((mppt_charge_current or 0.0) - (mppt_discharge_current or 0.0))
+        battery_state = "idle"
+        if mppt_charge_current is not None and mppt_charge_current > 0.05:
+            battery_state = "charging"
+        elif mppt_discharge_current is not None and mppt_discharge_current > 0.05:
+            battery_state = "discharging"
 
         if self.environment is not None:
             energy=simulated_energy(now,self.environment)
@@ -143,32 +188,52 @@ class Runtime:
             if light is not None: energy["lab"]["illuminance_lux"]=light
             if pv_power is not None: energy["pv"]["power_w"]=pv_power
             if ac_power is not None: energy["loads"]["ac_power_w"]=ac_power
+            if other_it_power is not None: energy["loads"]["other_it_power_w"]=other_it_power
             return energy
 
         energy={
             "timestamp":now.isoformat(),"quality":"not_connected",
             "lab":{"temperature_c":lab_temperature,"humidity_pct":lab_humidity,
                    "co2_ppm":co2,"co2_outdoor_ppm":outdoor_co2,"illuminance_lux":light},
-            "pv":{"power_w":pv_power,"energy_today_kwh":None,"status":"online" if pv_power is not None else "unknown"},
-            "bike":{"power_w":None,"energy_today_kwh":None,"status":"unknown"},
-            "battery":{"soc_pct":None,"power_w":None,"status":"unknown"},
+            "pv":{"power_w":pv_power,"energy_today_kwh":None,"energy_total_kwh":mppt_pv_energy,
+                  "voltage_v":mppt_pv_voltage,"current_a":mppt_charge_current,
+                  "status":"online" if mppt_pv_voltage is not None or pv_power is not None else "unknown"},
+            "bike":{"power_w":bike_power,"energy_today_kwh":None,"voltage_v":mppt_fan_voltage,
+                    "current_a":mppt_fan_current,"charge_status":mppt_fan_status,
+                    "status":"online" if bike_power is not None else "unknown"},
+            "battery":{"soc_pct":battery_soc,"power_w":battery_power,
+                       "voltage_v":battery_voltage,
+                       "charge_current_a":mppt_charge_current,
+                       "discharge_current_a":mppt_discharge_current,
+                       "machine_temperature_c":mppt_machine_temperature,
+                       "battery_temperature_c":mppt_battery_temperature,
+                       "fault_code":mppt_fault_code,
+                       "charge_stage":mppt_charge_stage,
+                       "discharge_stage":mppt_discharge_stage,
+                       "discharge_energy_total_kwh":mppt_discharge_energy,
+                       "alarm":coulomb_alarm,
+                       "state":battery_state,
+                       "status":"online" if battery_soc is not None or battery_voltage is not None else "unknown"},
             "loads":{"ac_power_w":ac_power,"server_power_w":server_power,
-                     "reserve_power_w":reserve_power,"other_it_power_w":None},
+                     "other_it_power_w":other_it_power},
             "devices":[
-                {"key":"pv","label":"光伏板","status":"online" if pv_power is not None else "unknown"},
-                {"key":"battery","label":"蓄电池","status":"unknown"},
-                {"key":"bike","label":"动感单车","status":"unknown"},
-                {"key":"inverter","label":"能量转换","status":"unknown"},
+                {"key":"pv","label":"光伏板","status":"online" if mppt_pv_voltage is not None or pv_power is not None else "unknown"},
+                {"key":"battery","label":"蓄电池","status":"online" if battery_soc is not None or battery_voltage is not None else "unknown"},
+                {"key":"bike","label":"动感单车","status":"online" if bike_power is not None else "unknown"},
+                {"key":"inverter","label":"能量转换","status":"online" if mppt_pv_voltage is not None else "unknown"},
             ],
         }
-        if any(v is not None for v in (lab_temperature,lab_humidity,co2,outdoor_co2,light,pv_power,ac_power,server_power,reserve_power)):
+        if any(v is not None for v in (lab_temperature,lab_humidity,co2,outdoor_co2,light,pv_power,
+                                       ac_power,server_power,other_it_power,bike_power,battery_soc,
+                                       battery_voltage,mppt_pv_voltage,mppt_charge_current)):
             energy["quality"]="partial"
         if display_fallback and self.fallback_environment:
             simulated=simulated_energy(now,self.fallback_environment)
             room=self.fallback_environment.snapshot()
             simulated["lab"].update(temperature_c=room["outdoor_temperature"],humidity_pct=room["humidity"])
-            simulated["loads"].update(server_power_w=sum(room["server_powers"]),reserve_power_w=0.0)
-            sources={}
+            simulated["loads"]["server_power_w"]=sum(room["server_powers"])
+            simulated["loads"].pop("other_it_power_w", None)
+            sources={"loads.other_it_power_w":"hardware"} if other_it_power is not None else {}
             for group in ("lab","pv","bike","battery","loads"):
                 for key, value in simulated[group].items():
                     if key=="status":
@@ -185,14 +250,24 @@ class Runtime:
     def catalog(self, segment_id=None):
         measurement_label={"temperature":"温度","humidity":"湿度","velocity":"风速",
                            "power":"有功功率","voltage":"电压","current":"电流","power_factor":"功率因子",
-                           "frequency":"频率","door":"门状态","co2":"CO₂","illuminance":"光照"}
+                           "frequency":"频率","door":"门状态","co2":"CO₂","illuminance":"光照",
+                           "battery_voltage":"电池电压","pv_voltage":"PV 光伏电压",
+                           "charge_current":"充电电流","discharge_current":"放电电流",
+                           "pv_energy_total":"累计发电量","discharge_energy_total":"累计放电量",
+                           "machine_temperature":"机器温度","fault_code":"故障代码",
+                           "battery_temperature":"电池温度","battery_soc":"电池电量",
+                           "battery_strings":"电池串数","charge_stage":"充电状态",
+                           "discharge_stage":"放电状态","device_type":"设备类型",
+                           "software_version":"软件版本","max_discharge_current":"最大放电电流",
+                           "fan_voltage":"风机电压","fan_charge_current":"风机充电电流",
+                           "fan_charge_status":"风机充电状态","load_duty":"卸荷占空比",
+                           "battery_alarm":"电池报警"}
         groups={
-            "environment":{"label":"环境","series":[]},
-            "energy":{"label":"能源","series":[]},
-            "server_hardware":{"label":"服务器硬件","series":[]},
             "server":{"label":"服务器测点","series":[]},
-            "ac":{"label":"空调测点","series":[]},
-            "glass":{"label":"玻璃房壁","series":[]},
+            "server_hardware":{"label":"服务器硬件","series":[]},
+            "ac":{"label":"空调","series":[]},
+            "room":{"label":"机房","series":[]},
+            "environment":{"label":"环境","series":[]},
             "other":{"label":"其他","series":[]},
         }
 
@@ -200,16 +275,23 @@ class Runtime:
             role=row.get("role") or ""
             twin=row.get("twin") or {}
             object_name=twin.get("objectName") or ""
-            if role.startswith("server_") or row.get("sensor_id") in ("DEV_02","DEV_03","DEV_04","DEV_05","DEV_06","DEV_07"):
+            sensor_id=row["sensor_id"]
+            measurement=row.get("measurement")
+            location=row.get("location") or ""
+            if sensor_id=="DEV_11" or role=="other_it_power":
+                return "other"
+            if role=="server_power" or sensor_id=="DEV_10" or (
+                measurement=="power" and (location=="GPU服务器" or sensor_id in ("Sensor_34","Sensor_35","Sensor_36"))
+            ):
+                return "server_hardware"
+            if role.startswith("server_") or location=="GPU服务器" or sensor_id in ("DEV_02","DEV_03","DEV_04","DEV_05","DEV_06","DEV_07"):
                 return "server"
-            if row.get("measurement") == "power":
-                return "energy"
-            if role in ("return_temperature","supply_temperature") or row.get("sensor_id")=="DEV_08":
+            if role in ("return_temperature","supply_temperature","supply_velocity","ac_power") or sensor_id in ("DEV_08","DEV_09","Sensor_37") or location.startswith("空调"):
                 return "ac"
-            if object_name in ("Glass_Wall_Left","Glass_Wall_Right","Roof_glass"):
-                return "glass"
-            if role in ("room","outdoor") or row.get("measurement")=="co2":
+            if role in ("outdoor","illuminance") or sensor_id in ("DEV_19","DEV_29","DEV_30") or measurement=="illuminance":
                 return "environment"
+            if role in ("room","surface_temperature") or sensor_id=="DEV_28" or location in ("房间空气","墙体及地板") or object_name in ("Glass_Wall_Left","Glass_Wall_Right","Roof_glass"):
+                return "room"
             return "other"
 
         segment=self.storage.segment(segment_id) if segment_id else None
@@ -219,7 +301,7 @@ class Runtime:
             {"id":p.sensor_id,"sensor_id":p.sensor_id,"sensor_name":p.sensor_name,
              "measurement":p.measurement,"column":p.column,"unit":p.unit,
              "slave_id":p.slave_id,"channel":p.channel,
-             "role":p.role,"twin":None} for p in self.points
+             "role":p.role,"location":p.location,"twin":None} for p in self.points
         ])
         if segment:
             digest=segment["device_hash"] or ""
@@ -234,30 +316,31 @@ class Runtime:
         for row in rows:
             group_name=category(row)
             key=f"sensor:{row['sensor_id']}:{row['measurement']}:{row['column']}"
-            sensor_label=row.get("sensor_name") or row["sensor_id"]
+            sensor_label="其他 IT 设备功率计" if row["sensor_id"]=="DEV_11" else row.get("sensor_name") or row["sensor_id"]
             label=f"{sensor_label} · {measurement_label.get(row['measurement'],row['measurement'])}"
             groups[group_name]["series"].append({
                 "key":key,"label":label,"unit":row.get("unit") or "",
                 "group":group_name,
                 "sensor_id":row["sensor_id"],"measurement":row["measurement"],
+                "role":row.get("role") or "",
                 "slave_id":row.get("slave_id"),"channel":row.get("channel"),
                 "binding_status":row.get("binding_status"),
             })
 
         for key,label,unit,group_name in (
-            ("energy:lab.co2_ppm","室内 CO₂ 浓度","ppm","environment"),
+            ("control:setpoint","空调设定温度（应答记录）","°C","ac"),
+            ("energy:lab.co2_ppm","室内 CO₂ 浓度","ppm","room"),
             ("energy:lab.co2_outdoor_ppm","室外 CO₂ 浓度","ppm","environment"),
             ("energy:lab.illuminance_lux","光照强度","lx","environment"),
-            ("energy:pv.power_w","光伏发电功率","W","energy"),
-            ("energy:pv.energy_today_kwh","光伏今日发电量","kWh","energy"),
-            ("energy:bike.power_w","动感单车功率","W","energy"),
-            ("energy:bike.energy_today_kwh","动感单车今日发电量","kWh","energy"),
-            ("energy:battery.soc_pct","蓄电池 SOC","%","energy"),
-            ("energy:battery.power_w","蓄电池充放功率","W","energy"),
-            ("energy:loads.ac_power_w","空调功率","W","energy"),
-            ("energy:loads.server_power_w","服务器功率","W","energy"),
-            ("energy:loads.reserve_power_w","备用服务器功率","W","energy"),
-            ("energy:loads.other_it_power_w","其他 IT 设备功率","W","energy"),
+            ("energy:pv.power_w","光伏发电功率","W","other"),
+            ("energy:pv.energy_today_kwh","光伏今日发电量","kWh","other"),
+            ("energy:bike.power_w","动感单车功率","W","other"),
+            ("energy:bike.energy_today_kwh","动感单车今日发电量","kWh","other"),
+            ("energy:battery.soc_pct","蓄电池 SOC","%","other"),
+            ("energy:battery.power_w","蓄电池充放功率","W","other"),
+            ("energy:loads.ac_power_w","空调功率","W","ac"),
+            ("energy:loads.server_power_w","服务器功率","W","server_hardware"),
+            ("energy:loads.other_it_power_w","其他 IT 设备功率","W","other"),
             ("server:sample.cpu.usage_percent","整机 CPU 利用率","%","server_hardware"),
             ("server:sample.memory.usage_percent","内存利用率","%","server_hardware"),
             ("server:sample.system_power_w","整机输入功率","W","server_hardware"),
@@ -273,7 +356,7 @@ class Runtime:
                 "key":key,"label":label,"unit":unit,"group":group_name,
             })
 
-        return {"groups":[g for g in groups.values() if g["series"]],
+        return {"groups":[{"id":key,**group} for key,group in groups.items()],
                 "source":self.storage.history_source(segment_id),
                 "segment":{key:segment[key] for key in ("segment_id","started_at","ended_at")} if segment else None}
 
@@ -293,26 +376,26 @@ class Runtime:
         start=self._parse_time(from_text) if from_text else now-timedelta(hours=1)
         end=self._parse_time(to_text) if to_text else now
         span=(end-start).total_seconds()
-        bucket_text=(query.get("bucket") or [None])[0]
-        if bucket_text:
-            bucket_ms=max(1000,int(float(bucket_text)*1000))
-        elif span<=15*60:
-            bucket_ms=5000
-        elif span<=3600:
-            bucket_ms=10000
-        elif span<=6*3600:
-            bucket_ms=30000
-        elif span<=24*3600:
-            bucket_ms=60000
-        else:
-            bucket_ms=300000
-        keys=[]
-        for value in query.get("series",[]):
-            keys.extend(k for k in value.split(",") if k)
+        span_ms=max(0,span*1000)
         segment=(query.get("segment_id") or [None])[0] or (query.get("run") or [None])[0] or None
         source=(query.get("source") or [self.storage.history_source(segment)])[0]
         if source not in ("hardware","simulated"):
             raise ValueError("Unknown history source")
+        interval_ms=self.storage.sample_interval_ms(segment,source)
+        if not interval_ms or interval_ms<=0:
+            cfg=getattr(self,"cfg",None) or {}
+            interval_ms=max(1,int(float(cfg.get("sampling_interval",1))*1000))
+        bucket_text=(query.get("bucket") or [None])[0]
+        if bucket_text:
+            bucket_ms=max(1000,int(float(bucket_text)*1000))
+        elif span_ms<=0 or span_ms/interval_ms<=MAX_SERIES_POINTS:
+            bucket_ms=0
+        else:
+            bucket_ms=max(interval_ms,math.ceil(span_ms/MAX_SERIES_POINTS))
+            bucket_ms=int(math.ceil(bucket_ms/1000.0)*1000)
+        keys=[]
+        for value in query.get("series",[]):
+            keys.extend(k for k in value.split(",") if k)
         catalog={item["key"]:item for group in self.catalog(segment)["groups"] for item in group["series"]}
         bindings={key:(item["slave_id"],item["channel"]) for key,item in catalog.items()
                   if item.get("slave_id") is not None and item.get("channel") is not None}
@@ -327,7 +410,8 @@ class Runtime:
                 "unit":meta.get("unit",""),
                 "group":meta.get("group","other"),
             })
-        return {"from":start.isoformat(),"to":end.isoformat(),"bucket_ms":bucket_ms,"source":source,"series":result}
+        return {"from":start.isoformat(),"to":end.isoformat(),"bucket_ms":bucket_ms,
+                "interval_ms":interval_ms,"source":source,"series":result}
 
     def observation(self):
         with self.state_lock:
@@ -378,13 +462,27 @@ class Runtime:
                 else:
                     clients[bus] = ModbusClient(self.cfg, bus=bus)
             plans={bus:build_read_plan(points) for bus,points in by_bus.items()}
-            while not self.stop.is_set():
-                if self.stop.wait(max(0,deadline-time.monotonic())): break
+            guards={bus:PollGuard() for bus in by_bus}
+            while not self.stop.is_set():  # 开关是否打开
+                # self.stop = threading.Event() 是一个线程安全的开关，stop(timeout)等待开关打开，最多等到timeout s
+                # if wait(0): 不等待，立即检查stop是否被set
+                # if wait(>0): 等待特定时间，之后再检查stop，期间如果被set，就提前返回
+                if self.stop.wait(max(0,deadline-time.monotonic())): 
+                    # 情况 1：等待期间收到停止信号
+                    # 采样进程正在等待，另一个调用stop.set()
+                    # 情况 2：等待前停止信号已经存在
+                    # 如果stop已经set了，再调用wait(0)
+                    # 情况 3：等待超时，stop一直没有被set
+                    break
                 timestamp=utcnow()
                 readings=[]
                 for bus, client in clients.items():
-                    bus_readings,failed=poll_once(client,plans[bus])
+                    bus_readings,failed=poll_once(client,plans[bus],guards[bus])
                     readings.extend(bus_readings)
+                    skipped=guards[bus].take_new_skips()
+                    if skipped:
+                        self.logger.event("sensor_skipped",bus=bus,slaves=sorted(skipped),
+                                          seconds=guards[bus].skip_seconds)
                     if failed: self.logger.event("sensor_communication_failure",bus=bus,slaves=sorted(failed))
                 telemetry=None if self.cfg.get("server_receiver") else self.server_telemetry()
                 energy=self.energy_telemetry(readings)
@@ -392,10 +490,15 @@ class Runtime:
                 with self.state_lock:
                     self.readings=readings
                     self.history.append(self.observation())
-                interval=self.cfg["sampling_interval"]
-                deadline+=interval
-                if deadline<time.monotonic(): deadline=time.monotonic()+interval
+                finished = time.monotonic()   # 本轮采集实际结束时间，该time.monotonic返回一个单调递增时钟，单位是s，不能直接转为年月日
+                # 下一轮目标时间 = 上一轮目标时间 + 间隔
+                interval = self.cfg["sampling_interval"]
+                deadline += interval  # 下轮应该开始的时间
+                # 如果下一轮目标时间已经过去了，说明本轮超时
+                if deadline < finished: 
+                    deadline = finished  #  time.monotonic()+interval
         finally:
+            # 关闭 Modbus 连接，采集线程正常退出
             for client in clients.values():
                 client.close()
 
@@ -404,13 +507,13 @@ class Runtime:
             return
         room=self.fallback_environment.snapshot()
         energy=simulated_energy(utcnow(),self.fallback_environment)
-        fallback_power={"DEV_09":energy["loads"]["ac_power_w"],"DEV_10":sum(room["server_powers"]),"DEV_11":0.0}
+        fallback_power={"DEV_09":energy["loads"]["ac_power_w"],"DEV_10":sum(room["server_powers"])}
         pending={"DEV_18":int(room["door_open"]),"DEV_27":energy["pv"]["power_w"],
                  "DEV_28":energy["lab"]["co2_ppm"],"DEV_29":energy["lab"]["co2_outdoor_ppm"],
                  "DEV_30":energy["lab"]["illuminance_lux"]}
         points={(p.sensor_id,p.measurement):p for p in self.points}
         for row in rows:
-            if row["quality"]=="disabled" or row["value"] is not None:
+            if row["quality"]=="disabled" or row["value"] is not None or row["sensor_id"]=="DEV_11":
                 continue
             sensor, metric=row["sensor_id"],row["measurement"]
             if sensor in fallback_power:
@@ -483,7 +586,8 @@ class Runtime:
                     "sensor_profile":self.cfg["sensors"].get("profile","legacy"),
                     "stale_seconds":self.cfg["safety"]["stale_seconds"],
                     "fan_speed":self.wind.status() if self.wind else {"enabled":False},
-                    "actions":{"temperatures":self.mapping.temperatures,"fans":self.mapping.fans},"worker_errors":self.worker_errors}
+                    "actions":{"temperatures":self.mapping.temperatures,"fans":self.mapping.fans,
+                               "fan_aliases":self.mapping.fan_aliases},"worker_errors":self.worker_errors}
 
     def import_server_history(self):
         while not self.stop.is_set():
@@ -552,17 +656,24 @@ class Runtime:
                 if not cx_mode and self.cx.cfg.get("enabled"):
                     raise ValueError("CX-IR001 当前为手动接入，尚未启用自动控制")
             with c.lock:
+                interval = self._validated_control_interval(data["control_interval"]) if "control_interval" in data else None
+                interval_changed = interval is not None and interval != self.cfg["control_interval"]
+                if interval_changed:
+                    config_hash = self.storage.save_snapshot("config", {**self.cfg, "control_interval": interval})
                 c.select(data["policy"],data.get("parameters"),data.get("automatic",False))
+                if interval_changed:
+                    self.cfg["control_interval"] = interval
+                    self.config_hash = config_hash
                 mode="auto" if c.automatic else "manual"
                 self._switch_segment(mode,self.policies.selected,self.policies.version,self.policies.parameters)
+                if interval_changed:
+                    self.logger.event("intervals_changed", sampling=self.cfg["sampling_interval"],
+                                      web_poll=self.cfg["web_poll_interval"], control=interval)
                 return {"policy":self.policies.selected,"version":self.policies.version}
         if path=="/intervals":
             sampling=positive(data["sampling_interval"],"sampling_interval",0.1)
-            control=positive(data["control_interval"],"control_interval",0.1)
+            control=self._validated_control_interval(data["control_interval"])
             web_poll=positive(data.get("web_poll_interval", self.cfg["web_poll_interval"]), "web_poll_interval", 0.1)
-            # 限制的是自动策略多久评估一次
-            if not self.environment and control<300: 
-                raise ValueError("Short intervals only permitted in simulation")
             self.cfg.update(sampling_interval=sampling,web_poll_interval=web_poll,control_interval=control)
             self.config_hash=self.storage.save_snapshot("config",self.cfg)
             self._switch_segment(self.active_mode,self.active_policy_id,self.active_policy_version,self.active_parameters)
@@ -729,7 +840,7 @@ async def serve(cfg):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--config",default="configs/settings.json")
+    parser.add_argument("--config",default=DEFAULT_CONFIG)
     args=parser.parse_args()
     config.log_dir.mkdir(exist_ok=True)
     logging.basicConfig(filename=config.log_dir/"platform.log",encoding="utf-8",level=logging.INFO)
