@@ -235,6 +235,32 @@ class PlatformStorageTests(unittest.TestCase):
         for series in self.storage.series(keys, start, end, source="hardware"):
             self.assertEqual([point["v"] for point in series["points"]], [312, 320])
 
+    def test_energy_pv_power_uses_mppt_registers_not_dev_27(self):
+        runtime = Runtime.__new__(Runtime)
+        runtime.cfg = load_settings("configs/settings.json")
+        runtime.environment = None
+        runtime.fallback_environment = None
+        now = datetime.now(timezone.utc)
+
+        def reading(sensor_id, measurement, value):
+            point = SimpleNamespace(sensor_id=sensor_id, measurement=measurement)
+            return SimpleNamespace(point=point, value=value, quality="ok", read_at=now)
+
+        readings = [
+            reading("DEV_32", "pv_voltage", 100.0),
+            reading("DEV_32", "charge_current", 2.0),
+            reading("DEV_27", "power", 9999.0),
+        ]
+        energy = runtime.energy_telemetry(readings)
+        self.assertEqual(energy["pv"]["power_w"], 200.0)
+        self.assertEqual(energy["pv"]["voltage_v"], 100.0)
+        self.assertEqual(energy["pv"]["current_a"], 2.0)
+
+        runtime.fallback_environment = RoomEnvironment(runtime.cfg["simulation"])
+        fallback = runtime.energy_telemetry([], display_fallback=True)
+        self.assertIsNone(fallback["pv"]["power_w"])
+        self.assertNotEqual(fallback["sources"].get("pv.power_w"), "simulated")
+
     def test_hardware_and_simulation_histories_do_not_share_buckets(self):
         now = datetime.now(timezone.utc)
         self.storage.ensure_segment("manual", config_hash="simulation")

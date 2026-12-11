@@ -160,10 +160,10 @@ class Runtime:
         coulomb_voltage=point_value("DEV_33","battery_voltage")
         coulomb_alarm=point_value("DEV_33","battery_alarm")
 
-        # PV 功率由 MPPT 的 PV 电压和充电电流计算；动感单车功率由风机电压/电流计算。
+        # PV 功率只由 MPPT 的 PV 电压和充电电流计算，不再使用 DEV_27 的模拟功率。
         pv_power = (mppt_pv_voltage * mppt_charge_current
                     if mppt_pv_voltage is not None and mppt_charge_current is not None
-                    else point_value("DEV_27", "power"))
+                    else None)
         bike_power = (mppt_fan_voltage * mppt_fan_current
                       if mppt_fan_voltage is not None and mppt_fan_current is not None
                       else None)
@@ -236,7 +236,7 @@ class Runtime:
             sources={"loads.other_it_power_w":"hardware"} if other_it_power is not None else {}
             for group in ("lab","pv","bike","battery","loads"):
                 for key, value in simulated[group].items():
-                    if key=="status":
+                    if key=="status" or (group=="pv" and key=="power_w"):
                         continue
                     if energy[group][key] is None:
                         energy[group][key]=value
@@ -508,7 +508,7 @@ class Runtime:
         room=self.fallback_environment.snapshot()
         energy=simulated_energy(utcnow(),self.fallback_environment)
         fallback_power={"DEV_09":energy["loads"]["ac_power_w"],"DEV_10":sum(room["server_powers"])}
-        pending={"DEV_18":int(room["door_open"]),"DEV_27":energy["pv"]["power_w"],
+        pending={"DEV_18":int(room["door_open"]),
                  "DEV_28":energy["lab"]["co2_ppm"],"DEV_29":energy["lab"]["co2_outdoor_ppm"],
                  "DEV_30":energy["lab"]["illuminance_lux"]}
         points={(p.sensor_id,p.measurement):p for p in self.points}
@@ -566,6 +566,14 @@ class Runtime:
                 points=self.registry.status(self.readings,self.cfg["sensor_mode"],self.cfg["safety"]["stale_seconds"],utcnow())
         thermal_alarms=evaluate_server_alarms(points,server_telemetry,self.cfg)
         self.display_sensor_fallback(points)
+        pv_power=energy.get("pv",{}).get("power_w")
+        pv_source=(energy.get("sources") or {}).get("pv.power_w")
+        if self.environment is None and pv_power is not None and pv_source != "simulated":
+            for point in points:
+                if point.get("sensor_id")=="DEV_27" and point.get("measurement")=="power":
+                    point.update(value=pv_power,quality="ok",source="hardware",
+                                 fallback=False,read_at=utcnow().isoformat())
+                    break
         segment=self.storage.current_segment() or {}
         with self.control.lock:
             return {"observation":obs,"points":points,"history":list(self.history)[-300:],

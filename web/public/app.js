@@ -216,6 +216,12 @@ function serverValue(value, unit, digits = 0) {
   return Number.isFinite(value) ? `${number(value, digits)} ${unit}` : '—';
 }
 
+function serverPercentValue(value, digits = 2) {
+  if (!Number.isFinite(value)) return '—';
+  if (value > 0 && value < 0.01) return '<0.01 %';
+  return `${Number(value).toFixed(digits)} %`;
+}
+
 function serverCapacity(used, total) {
   if (!Number.isFinite(used) && !Number.isFinite(total)) return '—';
   return `${Number.isFinite(used) ? number(used, 1) : '—'} / ${Number.isFinite(total) ? number(total, 1) : '—'} GiB`;
@@ -247,8 +253,8 @@ function serverChip(kind, index, data) {
         <strong>${kind.toUpperCase()} ${index}</strong>
         <span>${serverValue(temperature, '°C', 1)}</span>
       </div>
-      <div class="server-chip-label"><span>利用率</span><strong>${serverValue(usage, '%', 1)}</strong></div>
-      ${Number.isFinite(usage) ? `<progress max="100" value="${usage}" aria-label="利用率"></progress>` : ''}
+      <div class="server-chip-label"><span>利用率</span><strong>${kind === 'cpu' ? serverPercentValue(usage) : serverValue(usage, '%', 1)}</strong></div>
+      ${Number.isFinite(usage) ? `<progress max="100" value="${usage}" aria-label="利用率" title="${usage.toFixed(3)} %"></progress>` : ''}
       ${kind === 'cpu' ? `
         <div class="server-chip-label">
           <span>功率</span>
@@ -381,7 +387,7 @@ function renderServerTelemetry(telemetry = {}, meterPower) {
   $('serverPower').textContent = serverValue(meterPower, 'W', 1);
   const memory = sample.memory || {};
   const metrics = [
-    ['整机 CPU 利用率', serverValue(sample.cpu?.usage_percent, '%', 1), sample.cpu?.usage_percent],
+    ['整机 CPU 利用率', serverPercentValue(sample.cpu?.usage_percent), sample.cpu?.usage_percent],
     ['内存已用 / 总量', serverCapacity(memory.used_gib, memory.total_gib),
       memory.usage_percent ?? serverPercent(memory.used_gib, memory.total_gib), true],
   ];
