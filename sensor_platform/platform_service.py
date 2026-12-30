@@ -239,6 +239,8 @@ class Runtime:
                     if key=="status" or (group=="pv" and key=="power_w"):
                         continue
                     if energy[group][key] is None:
+                        if group=="lab" and key=="illuminance_lux":
+                            continue
                         energy[group][key]=value
                         sources[f"{group}.{key}"]="simulated"
                     else:
@@ -513,7 +515,8 @@ class Runtime:
                  "DEV_30":energy["lab"]["illuminance_lux"]}
         points={(p.sensor_id,p.measurement):p for p in self.points}
         for row in rows:
-            if row["quality"]=="disabled" or row["value"] is not None or row["sensor_id"]=="DEV_11":
+            if (row["quality"]=="disabled" or row["value"] is not None or row["sensor_id"]=="DEV_11"
+                    or (self.environment is None and row["measurement"]=="illuminance")):
                 continue
             sensor, metric=row["sensor_id"],row["measurement"]
             if sensor in fallback_power:

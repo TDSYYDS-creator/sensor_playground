@@ -45,12 +45,43 @@ async function api(route, data) {
   if (!(r.headers.get('Content-Type') || '').includes('application/json')) throw Error('登录或数据请求未返回有效响应，请确认学校VPN仍已登录，再刷新页面。');
   const result = await r.json();
   if (!r.ok) {
-    if (r.status === 401 && !['/login', '/change-password', '/users/reset-password'].includes(route)) resetSessionView();
+    if (r.status === 401 && !['/login', '/guest-login', '/change-password', '/users/reset-password'].includes(route)) resetSessionView();
     const error = Error(result.error || '请求失败');
     error.status = r.status;
     throw error;
   }
   return result;
+}
+
+function can(permission) {
+  return currentUser?.permissions?.[permission] === true;
+}
+
+function sessionUserLabel(user) {
+  if (!user) return '';
+  if (user.role === 'guest') return '访客 · 仅查看数据';
+  return user.username + ' · ' + (user.role === 'admin' ? '管理员' : '成员 · 可控制和部署');
+}
+
+function applyRoleUi() {
+  const guest = currentUser?.role === 'guest';
+  $('currentUserLabel').textContent = sessionUserLabel(currentUser);
+  $('changePasswordFromShell').hidden = guest;
+  $('userAdminButton').hidden = !can('manage_users');
+  $('guestReadonlyNotice').hidden = !guest;
+  for (const el of document.querySelectorAll('[data-requires]')) {
+    const locked = !can(el.dataset.requires);
+    if (el.matches('button')) {
+      el.disabled = locked;
+      if (el.id === 'dataExport') el.title = locked ? '访客不可导出或下载数据' : '';
+      if (el.id === 'openPolicyImport') el.title = locked ? '访客不可导入或部署策略' : '';
+    } else {
+      if (locked && el.tagName === 'DIALOG' && el.open) el.close();
+      el.classList.toggle('permission-locked', locked);
+      el.inert = locked;
+    }
+  }
+  updateControlButtons();
 }
 
 function resetSessionView() {
@@ -76,8 +107,7 @@ function resetSessionView() {
   $('openCxResponse').disabled = true;
   $('login').hidden = false;
   $('shell').hidden = true;
-  $('userAdminButton').hidden = true;
-  $('currentUserLabel').textContent = '';
+  applyRoleUi();
 }
 
 function guarded(fn) {
@@ -831,19 +861,22 @@ function automaticAvailable(s = state) {
 }
 
 function updateControlButtons() {
+  const allowed = can('control');
   const online = controlStatusOnline && Boolean(state);
   const running = online && state.control.automatic === true;
   const unavailable = !online || !automaticAvailable();
   $('startAutomatic').textContent = running ? '切换或应用策略' : '启动策略';
-  $('startAutomatic').disabled = unavailable || controlRequestPending || !readyPolicy(selectedControlPolicy());
-  $('automaticAvailability').textContent = !online ? '正在等待实时控制状态。'
+  $('startAutomatic').disabled = !allowed || unavailable || controlRequestPending || !readyPolicy(selectedControlPolicy());
+  $('automaticAvailability').textContent = !allowed ? '访客仅可查看数据，不能操作空调。'
+    : !online ? '正在等待实时控制状态。'
     : unavailable ? '当前设备未启用自动策略控制。' : '';
-  $('deactivatePolicy').disabled = !running || controlRequestPending;
-  const manualBlocked = !online || running || controlRequestPending;
+  $('deactivatePolicy').disabled = !allowed || !running || controlRequestPending;
+  const manualBlocked = !allowed || !online || running || controlRequestPending;
   $('cxControl').disabled = manualBlocked || state?.cx_ir001?.enabled !== true;
   $('manualForm').inert = manualBlocked;
-  $('manualModeHint').textContent = running ? '请先停止自动控制，再发送设备指令。' : '';
-  $('manualModeHint').hidden = !running;
+  $('manualModeHint').textContent = !allowed ? '访客仅可查看数据，控制操作已锁定。'
+    : running ? '请先停止自动控制，再发送设备指令。' : '';
+  $('manualModeHint').hidden = allowed && !running;
 }
 
 function showControlMode(manual) {
@@ -1341,13 +1374,12 @@ async function start() {
   const session = await api('/session');
   csrf = session.csrf;
   currentUser = session;
-  $('currentUserLabel').textContent = session.username + ' · ' + (session.role === 'admin' ? '管理员' : '成员 · 可控制和部署');
-  $('userAdminButton').hidden = session.role !== 'admin';
+  applyRoleUi();
   $('login').hidden = true;
   $('shell').hidden = false;
   await poll();
   await refreshPolicies();
-  $('policyCode').value = catalog.template;
+  $('policyCode').value = typeof catalog?.template === 'string' ? catalog.template : '';
 }
 
 async function poll() {
@@ -1370,6 +1402,7 @@ async function poll() {
 
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
+  $('loginError').textContent = '';
   try {
     const r = await api('/login', {
       username: $('username').value,
@@ -1380,6 +1413,22 @@ $('loginForm').addEventListener('submit', async e => {
     await start();
   } catch (err) {
     $('loginError').textContent = err.message;
+  }
+});
+
+$('guestLoginSubmit').addEventListener('click', async () => {
+  if ($('guestLoginSubmit').disabled) return;
+  $('loginError').textContent = '';
+  $('guestLoginSubmit').disabled = true;
+  try {
+    const r = await api('/guest-login', {});
+    csrf = r.csrf;
+    $('password').value = '';
+    await start();
+  } catch (err) {
+    $('loginError').textContent = err.message;
+  } finally {
+    $('guestLoginSubmit').disabled = false;
   }
 });
 
@@ -1493,6 +1542,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = guarded(async (
 }));
 
 $('manualForm').onsubmit = guarded(async () => {
+  if (!can('control')) throw Error('访客仅可查看数据，不能操作空调。');
   if (!controlStatusOnline || state.control.automatic) throw Error('请确认设备已连接且自动控制已停止。');
   await runControlRequest(async () => {
     const r = await api('/manual', {
@@ -1543,6 +1593,7 @@ $('refreshControlLog').onclick = guarded(async () => {
 });
 
 $('controlForm').onsubmit = guarded(async () => {
+  if (!can('control')) throw Error('访客仅可查看数据，不能操作空调。');
   if (!controlStatusOnline || !automaticAvailable()) throw Error('当前设备未启用自动策略控制。');
   const policy = selectedControlPolicy();
   if (!readyPolicy(policy)) throw Error('请选择可用策略。');
@@ -1562,6 +1613,7 @@ $('controlForm').onsubmit = guarded(async () => {
 });
 
 $('disturbanceForm').onsubmit = guarded(async () => {
+  if (!can('control')) throw Error('访客仅可查看数据，不能修改虚拟扰动。');
   await api('/disturbances', {
     server_powers: JSON.parse($('serverPowers').value),
     outdoor_temperature: Number($('outdoor').value),
@@ -1584,6 +1636,7 @@ function policyAction(operation) {
 }
 
 $('openPolicyImport').onclick = policyAction(async () => {
+  if (!can('deploy')) throw Error('访客仅可查看数据，不能导入或部署策略。');
   const dialog = $('policyDrawer');
   if (!dialog.open) dialog.showModal();
   await refreshPolicies();
@@ -1606,11 +1659,13 @@ $('useControlPolicy').onclick = () => {
 };
 
 $('useTemplate').onclick = policyAction(() => {
+  if (!can('deploy')) throw Error('访客仅可查看数据，不能编辑策略。');
   if (!catalog?.template) throw Error('接口示例尚未加载。');
   $('policyCode').value = catalog.template;
 });
 
 $('codeUpload').onchange = policyAction(async () => {
+  if (!can('deploy')) throw Error('访客仅可查看数据，不能上传策略。');
   const f = $('codeUpload').files[0];
   if (!f) return;
   if (f.size > 16000) throw Error('策略文件超过 16KB');
@@ -1619,6 +1674,7 @@ $('codeUpload').onchange = policyAction(async () => {
 });
 
 $('configUpload').onchange = policyAction(async () => {
+  if (!can('deploy')) throw Error('访客仅可查看数据，不能上传策略参数。');
   const f = $('configUpload').files[0];
   if (!f) return;
   if (f.size > 8000) throw Error('参数文件超过 8KB');
@@ -1626,6 +1682,7 @@ $('configUpload').onchange = policyAction(async () => {
 });
 
 $('savePolicy').onclick = policyAction(async () => {
+  if (!can('deploy')) throw Error('访客仅可查看数据，不能保存策略。');
   const name = $('policyName');
   if (!name.value || !name.reportValidity()) throw Error('请输入有效策略名。');
   $('savePolicy').disabled = true;
@@ -1646,6 +1703,7 @@ $('savePolicy').onclick = policyAction(async () => {
 });
 
 $('deployPolicy').onclick = policyAction(async () => {
+  if (!can('deploy')) throw Error('访客仅可查看数据，不能部署策略。');
   if (!$('confirmDeploy').checked) throw Error('请检查验证结果并勾选人工确认');
   const name = $('editPolicy').value;
   const version = $('versionSelect').value;
@@ -1668,6 +1726,7 @@ $('deployPolicy').onclick = policyAction(async () => {
 });
 
 $('deactivatePolicy').onclick = guarded(async () => {
+  if (!can('control')) throw Error('访客仅可查看数据，不能操作空调。');
   if (!controlStatusOnline || !state.control.automatic) return;
   await runControlRequest(async () => {
     await api('/policies/deactivate', {name: state.control.policy});
@@ -2150,6 +2209,7 @@ $('dataLive').addEventListener('change', () => {
   }
 });
 $('dataExport').onclick = guarded(async () => {
+  if (!can('download')) throw Error('访客仅可查看数据，不能导出或下载数据。');
   await refreshData();
   if (!dataLastResponse) return;
   const rows = [];
@@ -2205,6 +2265,7 @@ function setStatusPolling(seconds) {
 setStatusPolling(2);
 
 $('loginSubmit').disabled = false;
+$('guestLoginSubmit').disabled = false;
 
 $('loginScriptStatus').hidden = true;
 start().catch(error => {
@@ -2328,6 +2389,7 @@ async function drainCxTemperatureQueue() {
 }
 
 for (const button of document.querySelectorAll('[data-cx]')) button.onclick = guarded(async () => {
+  if (!can('control')) throw Error('访客仅可查看数据，不能操作空调。');
   if (!controlStatusOnline || state.control.automatic || controlRequestPending) {
     throw Error('请确认设备已连接、自动控制已停止且没有正在处理的控制请求。');
   }

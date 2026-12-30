@@ -36,17 +36,19 @@ async function main() {
     new vm.Script(code,{filename:file}).runInContext(context);
   }
   await new Promise(resolve=>setImmediate(resolve));
-  check('Gateway-rewritten browser scripts initialize login button',element('loginSubmit').disabled===false&&element('loginScriptStatus').hidden===true);
+  check('Gateway-rewritten browser scripts initialize login and guest buttons',element('loginSubmit').disabled===false&&element('guestLoginSubmit').disabled===false&&element('loginScriptStatus').hidden===true);
   check('Browser API URL avoids virtualized location and stays in proxy prefix',browser.playgroundAppUrl('api/login')==='./api/login'&&new URL(browser.playgroundAppUrl('api/login'),page).href===origin+prefix+'api/login');
   for (const badHash of ["'unsafe-inline'",'sha256-not-a-hash',"sha256-'+anything"]) assert.throws(()=>contentSecurityPolicy({trusted_proxy_origins:[origin],trusted_proxy_script_hashes:[badHash]}));
   check('Malformed fingerprints and CSP directive injection rejected',true);
   check('Default CSP remains strict when no proxy fingerprints configured',contentSecurityPolicy({}).includes("script-src 'self';"));
   const token=crypto.randomBytes(24).toString('hex'), password='admin';
+  const upstreamPaths=[];
   const api=http.createServer((req,res)=>{
+    upstreamPaths.push(req.method+' '+req.url.split('?')[0]);
     if(req.headers.authorization!=='Bearer '+token) {res.writeHead(401);res.end();return;}
     if(req.url.startsWith('/download')) {res.writeHead(200,{'Content-Type':'text/csv'});res.end('action_id,T_set\nsimulated,24\n');return;}
     res.writeHead(200,{'Content-Type':'application/json'});
-    res.end(JSON.stringify(req.url==='/status'?{points:[],simulation_mode:'simulated'}:{ok:true}));
+    res.end(JSON.stringify(req.url==='/status'?{points:[],simulation_mode:'simulated'}:req.url.split('?')[0]==='/policies'?{policies:[{name:'ExperimentPolicy',deployed:false,version:null,versions:[{version:'abc',created_at:'2026-01-01T00:00:00+00:00',source:'PRIVATE_SOURCE',validation_cases:[],closed_loop_validation:{duration_seconds:1}}]}],template:'PRIVATE_TEMPLATE'}:{ok:true}));
   });
   let child,proxy;
   const folder=fs.mkdtempSync(path.join(root,'runtime','proxy-test-'));
@@ -99,13 +101,39 @@ async function main() {
       const stale=await request(resource,{headers:{'Accept-Encoding':'gzip;q=0, *;q=1','If-None-Match':'"old-version"'}});
       check(file+' serves current bytes when the validator is stale',stale.status===200&&stale.headers.get('etag')===tag&&!stale.headers.has('content-encoding')&&Buffer.from(await stale.arrayBuffer()).equals(expected));
     }
-    check('Assets are relative and login waits for JavaScript',/href="\.\/style\.css(?:\?[^"\s]+)?"/.test(html)&&html.includes('src="./urls.js?v=')&&html.includes('src="./app.js?v=')&&html.includes('id="loginSubmit" disabled'));
+    check('Assets are relative and login/guest entries wait for JavaScript',/href="\.\/style\.css(?:\?[^"\s]+)?"/.test(html)&&html.includes('src="./urls.js?v=')&&html.includes('src="./app.js?v=')&&html.includes('id="loginSubmit" disabled')&&/<button id="guestLoginSubmit"[^>]*\bdisabled\b/.test(html));
     check('CSP still restricts scripts',landing.headers.get('content-security-policy').includes("script-src 'self'")&&!landing.headers.get('content-security-policy').includes('unsafe-inline'));
     check('Only exact configured gateway fingerprints permitted',cfg.web.trusted_proxy_script_hashes.every(hash=>landing.headers.get('content-security-policy').includes(`'${hash}'`))&&!landing.headers.get('content-security-policy').includes('unsafe-eval'));
     const loginPath=new URL(appUrl('api/login',page)).pathname;
     check('Untrusted Origin rejected',(await request(loginPath,{data:{username:'admin',password},requestOrigin:'https://example.invalid'})).status===403);
     check('Lookalike VPN Origin rejected',(await request(loginPath,{data:{username:'admin',password},requestOrigin:origin+'.example.invalid'})).status===403);
     check('Wrong password still rejected',(await request(loginPath,{data:{username:'admin',password:'incorrect'}})).status===401);
+    const guestPath=new URL(appUrl('api/guest-login',page)).pathname;
+    check('Guest login rejects untrusted Origin',(await request(guestPath,{data:{},requestOrigin:'https://example.invalid'})).status===403);
+    const guestLogin=await request(guestPath,{data:{}});const guestInfo=await guestLogin.json();
+    check('Guest enters with one click and no credentials',guestLogin.status===200&&guestInfo.username==='guest'&&guestInfo.role==='guest'&&guestInfo.guest===true&&Boolean(guestInfo.csrf));
+    check('Guest permissions are read-only and non-downloadable',JSON.stringify(guestInfo.permissions)===JSON.stringify({control:false,deploy:false,manage_users:false,download:false}));
+    check('Guest cookie keeps HttpOnly and SameSite',guestLogin.headers.get('set-cookie').includes('HttpOnly')&&guestLogin.headers.get('set-cookie').includes('SameSite=Strict'));
+    const guestReload=await request(prefix+'api/session');const guestSession=await guestReload.json();
+    check('Guest session survives reload',guestReload.status===200&&guestSession.role==='guest'&&guestSession.csrf===guestInfo.csrf);
+    for(const route of ['status','catalog','series?series=x','server-history','history?file=actions.csv','runs','policies']){
+      const response=await request(prefix+'api/'+route);const view=await response.json();
+      check('Guest can view /api/'+route,response.status===200&&!(route==='policies'&&(Object.hasOwn(view,'template')||JSON.stringify(view).includes('PRIVATE_'))));
+      if(route==='policies')check('Guest policy metadata keeps versions but omits template and imported source',view.policies[0].versions[0].version==='abc'&&!Object.hasOwn(view.policies[0].versions[0],'source'));
+    }
+    const beforeBlocked=upstreamPaths.length;
+    check('Guest cannot download CSV',(await request(prefix+'api/download?file=actions.csv')).status===403);
+    check('Guest cannot read imported policy source',(await request(prefix+'api/policies/source?name=RBC')).status===403);
+    assert.equal((await request(prefix+'api/users')).status,403);
+    assert.equal((await request(prefix+'api/users/reset-password',{data:{username:'TAN Disheng'},csrf:guestInfo.csrf})).status,403);
+    check('Guest session cannot use the password-change endpoint',(await request(prefix+'api/change-password',{data:{username:'TAN Disheng',current_password:'TDSTDS',new_password:'Guest-Pass-1',confirm_password:'Guest-Pass-1'},csrf:guestInfo.csrf})).status===403);
+    const guestControlRoutes=['ac/manual','manual','control','intervals','policies/save','policies/deploy','policies/deactivate','align','disturbances'];
+    for(const route of guestControlRoutes)assert.equal((await request(prefix+'api/'+route,{data:{test:true},csrf:guestInfo.csrf})).status,403,route);
+    check('Guest is denied every control, strategy, download and account route even with valid CSRF',true);
+    check('Blocked guest requests never reach the collector',!upstreamPaths.slice(beforeBlocked).some(path=>/ (\/download|\/manual|\/ac\/manual|\/control|\/intervals|\/policies\/source|\/policies\/save|\/policies\/deploy|\/policies\/deactivate|\/align|\/disturbances|\/users)(\?|$)/.test(path)));
+    check('Guest logout requires CSRF',(await request(prefix+'api/logout',{data:{}})).status===403);
+    check('Guest logout invalidates session',(await request(prefix+'api/logout',{data:{},csrf:guestInfo.csrf})).status===200&&(await request(prefix+'api/session')).status===401);
+    cookie='';
     const login=await request(loginPath,{data:{username:'admin',password}});const auth=await login.json();
     check('Configured school proxy can log in',login.status===200&&auth.csrf&&auth.role==='admin');
     check('HttpOnly and SameSite cookie retained',login.headers.get('set-cookie').includes('HttpOnly')&&login.headers.get('set-cookie').includes('SameSite=Strict'));
@@ -113,6 +141,8 @@ async function main() {
     check('Anonymous data remains protected',(await request(prefix+'api/status',{sendCookie:false})).status===401);
     const status=await request(prefix+'api/status');
     check('Authenticated status forwarded without caching',status.status===200&&status.headers.get('cache-control')==='no-store');
+    const memberPolicies=await (await request(prefix+'api/policies')).json();
+    check('Members still receive policy template and imported source',memberPolicies.template==='PRIVATE_TEMPLATE'&&memberPolicies.policies[0].versions[0].source==='PRIVATE_SOURCE');
     check('Missing CSRF remains rejected',(await request(prefix+'api/align',{data:{}})).status===403);
     check('Valid CSRF forwarded through proxy',(await request(prefix+'api/align',{data:{},csrf:auth.csrf})).status===200);
     check('CX manual route requires login',(await request(prefix+'api/ac/manual',{data:{command:'fan',value:'5'},sendCookie:false})).status===401);
@@ -128,7 +158,7 @@ async function main() {
     for(const seed of seeds){
       const member=await request(loginPath,{data:{username:seed.username,password:seed.initials+seed.initials}});const info=await member.json();
       assert.equal(member.status,200);assert.equal(info.username,seed.username);assert.equal(info.role,'operator');
-      assert.deepEqual(info.permissions,{control:true,deploy:true,manage_users:false});
+      assert.deepEqual(info.permissions,{control:true,deploy:true,manage_users:false,download:true});
       for(const route of ['manual','policies/save','policies/deploy'])assert.equal((await request(prefix+'api/'+route,{data:{test:true},csrf:info.csrf})).status,200);
       assert.equal((await request(prefix+'api/users')).status,403);
       assert.equal((await request(prefix+'api/users/reset-password',{data:{username:'TAN Disheng'},csrf:info.csrf})).status,403);
@@ -164,7 +194,9 @@ async function main() {
     check('Changed/reset member password survives Node restart',(await request(loginPath,{data:{username:'WU Yihui',password:resetData.temporary_password}})).status===200);
     check('Unchanged initial password survives restart',(await request(loginPath,{data:{username:'SUN Yuhan',password:'SYHSYH'}})).status===200);
     check('Fixed admin password survives a different startup environment',(await request(loginPath,{data:{username:'admin',password}})).status===200);
-    check('Audit records individual actors',fs.readFileSync(path.join(folder,'auth_events.jsonl'),'utf8').includes('YANG Yu'));
+    const authAudit=fs.readFileSync(path.join(folder,'auth_events.jsonl'),'utf8');
+    check('Audit records individual actors',authAudit.includes('YANG Yu'));
+    check('Audit records guest login and logout without creating a guest account',authAudit.includes('"event":"guest_login"')&&authAudit.includes('"event":"guest_logout"')&&JSON.parse(fs.readFileSync(path.join(folder,'users.json'),'utf8')).users.every(user=>user.role!=='guest'));
     fs.writeFileSync(path.join(root,'runtime','web_proxy_report.json'),JSON.stringify({passed:checks.length,checks,scope:'Local proxy emulation only; real school gateway not yet verified'},null,2));
     console.log(`${checks.length} proxy checks passed.`);
   } finally {

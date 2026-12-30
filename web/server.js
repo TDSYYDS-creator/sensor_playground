@@ -8,6 +8,7 @@ const {promisify}=require('node:util');
 const gzip=promisify(require('node:zlib').gzip);
 const {contentSecurityPolicy}=require('./security');
 const {UserStore,AuthLimiter,AuthError,publicUser}=require('./auth');
+const {GUEST_PRINCIPAL,permissionsFor,authorizeRoute}=require('./permissions');
 const root=path.resolve(__dirname,'..');
 const cfg=JSON.parse(fs.readFileSync(path.resolve(root,process.env.PLAYGROUND_CONFIG||'configs/settings.monitor.json'),'utf8'));
 const apiToken=process.env.PLAYGROUND_API_TOKEN;
@@ -22,9 +23,8 @@ const cacheableAssets=new Set(['digital-twin.bundle.js','models/data_center_lab.
 const assetCache=new Map();
 const trustedProxyOrigins=new Set(cfg.web.trusted_proxy_origins||[]);
 for(const origin of trustedProxyOrigins){const parsed=new URL(origin);if(parsed.protocol!=='https:'||parsed.origin!==origin)throw new Error('Trusted proxy origins require an exact HTTPS origin');}
-const getRoutes=new Set(['/status','/server-history','/policies','/policies/source','/runs','/history','/download','/catalog','/series']);
-const postRoutes=new Set(['/ac/manual','/manual','/control','/intervals','/policies/save','/policies/deploy','/policies/deactivate','/align','/disturbances']);
 const csp=contentSecurityPolicy(cfg.web);
+const SESSION_TTL=8*3600*1000,GUEST_SESSION_LIMIT=256;
 function equal(a,b){const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&crypto.timingSafeEqual(x,y);}
 function reply(res,status,body,type='application/json',extra={}){res.writeHead(status,{'X-Playground-Instance':process.env.PLAYGROUND_INSTANCE_ID||'','Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':csp,...extra});res.end(Buffer.isBuffer(body)||typeof body==='string'?body:JSON.stringify(body));}
 function acceptsGzip(header=''){
@@ -68,9 +68,27 @@ async function audit(event,actor,target=''){
   // Account management remains available if the collector is temporarily offline.
   forward('/audit','POST',{operation:event,actor,target}).catch(()=>{});
 }
-function invalidate(username){for(const [id,session] of sessions)if(session.username===username)sessions.delete(id);}
+function invalidate(username){for(const [id,session] of sessions)if(session.kind==='account'&&session.username===username)sessions.delete(id);}
 function cookie(value,maxAge=28800){return `playground_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}`;}
-function authResponse(user,csrf){return {...publicUser(user),csrf};}
+function pruneSessions(now=Date.now()){for(const [id,session] of sessions)if(session.expires<=now)sessions.delete(id);}
+function evictOldestGuest(exceptId){
+  for(const [id,session] of sessions)if(id!==exceptId&&session.kind==='guest'){sessions.delete(id);return;}
+}
+function principalFor(session){
+  if(!session||session.expires<=Date.now())return null;
+  if(session.kind==='guest')return GUEST_PRINCIPAL;
+  const user=session.kind==='account'?users.sessionUser(session):null;
+  return user?{kind:'account',username:user.username,role:user.role,record:user}:null;
+}
+function authResponse(principal,csrf){
+  return {...(principal.kind==='guest'?{username:'guest',role:'guest',guest:true,permissions:permissionsFor('guest')}:publicUser(principal.record)),csrf};
+}
+function newSession(id,data){
+  if(id)sessions.delete(id);
+  const nextId=crypto.randomBytes(32).toString('hex'),csrf=crypto.randomBytes(24).toString('hex');
+  sessions.set(nextId,{...data,csrf,expires:Date.now()+SESSION_TTL});
+  return {nextId,csrf};
+}
 const server=http.createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://localhost'),host=req.headers.host||'';
@@ -85,8 +103,8 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&req.headers.origin&&req.headers.origin!==`http://${host}`&&req.headers.origin!==`https://${host}`&&!trustedProxyOrigins.has(req.headers.origin))return reply(res,403,{error:'Origin rejected'});
     const id=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith('playground_session='))?.split('=')[1];
     const candidate=sessions.get(id);
-    const activeUser=candidate&&candidate.expires>Date.now()?users.sessionUser(candidate):null;
-    const session=activeUser?candidate:null;
+    const principal=principalFor(candidate);
+    const session=principal?candidate:null;
     if(!session&&id)sessions.delete(id);
     if(req.method==='POST'&&(url.pathname==='/api/login'||url.pathname==='/api/change-password')){
       const input=await body(req),ip=req.socket.remoteAddress;
@@ -95,13 +113,12 @@ const server=http.createServer(async(req,res)=>{
         const user=await users.authenticate(input.username,input.password);
         if(!user){limiter.fail(ip,input.username);await audit('login_failed',String(input.username||'').slice(0,100));return reply(res,401,{error:'用户名或密码错误'});}
         limiter.success(ip,user.username);
-        const nextId=crypto.randomBytes(32).toString('hex'),csrf=crypto.randomBytes(24).toString('hex');
-        if(id)sessions.delete(id);
-        sessions.set(nextId,{csrf,username:user.username,credential_version:user.credential_version,expires:Date.now()+8*3600*1000});
+        const {nextId,csrf}=newSession(id,{kind:'account',username:user.username,credential_version:user.credential_version});
         await audit('login',user.username);
-        return reply(res,200,authResponse(user,csrf),'application/json',{'Set-Cookie':cookie(nextId)});
+        return reply(res,200,authResponse({kind:'account',username:user.username,role:user.role,record:user},csrf),'application/json',{'Set-Cookie':cookie(nextId)});
       }
       if(session&&!equal(req.headers['x-csrf-token'],session.csrf))return reply(res,403,{error:'Invalid CSRF token'});
+      if(session?.kind==='guest')return reply(res,403,{error:'访客仅可查看数据，无需修改密码'});
       try{
         const user=await users.changePassword(input.username,input.current_password,input.new_password,input.confirm_password);
         limiter.success(ip,user.username);invalidate(user.username);
@@ -109,31 +126,54 @@ const server=http.createServer(async(req,res)=>{
         return reply(res,200,{ok:true,username:user.username,message:'密码已更新，请使用新密码登录'},'application/json',{'Set-Cookie':cookie('',0)});
       }catch(error){if(error.status===401)limiter.fail(ip,input.username);throw error;}
     }
+    if(req.method==='POST'&&url.pathname==='/api/guest-login'){
+      pruneSessions();
+      let guests=0;
+      for(const key of sessions.keys())if(key!==id&&sessions.get(key).kind==='guest')guests++;
+      if(guests>=GUEST_SESSION_LIMIT)evictOldestGuest(id);
+      const {nextId,csrf}=newSession(id,{kind:'guest'});
+      await audit('guest_login','guest');
+      return reply(res,200,authResponse(GUEST_PRINCIPAL,csrf),'application/json',{'Set-Cookie':cookie(nextId)});
+    }
     if(!session)return reply(res,401,{error:'请先登录'});
     if(req.method==='POST'&&!equal(req.headers['x-csrf-token'],session.csrf))return reply(res,403,{error:'Invalid CSRF token'});
-    if(url.pathname==='/api/session'&&req.method==='GET')return reply(res,200,authResponse(activeUser,session.csrf));
-    if(url.pathname==='/api/logout'&&req.method==='POST'){sessions.delete(id);await audit('logout',activeUser.username);return reply(res,200,{ok:true},'application/json',{'Set-Cookie':cookie('',0)});}
+    if(url.pathname==='/api/session'&&req.method==='GET')return reply(res,200,authResponse(principal,session.csrf));
+    if(url.pathname==='/api/logout'&&req.method==='POST'){
+      sessions.delete(id);
+      await audit(principal.kind==='guest'?'guest_logout':'logout',principal.username);
+      return reply(res,200,{ok:true},'application/json',{'Set-Cookie':cookie('',0)});
+    }
     if(url.pathname==='/api/users'&&req.method==='GET'){
-      if(activeUser.role!=='admin')return reply(res,403,{error:'仅管理员可以查看账号管理'});
+      if(principal.role!=='admin')return reply(res,403,{error:'仅管理员可以查看账号管理'});
       return reply(res,200,{users:users.list()});
     }
     if(url.pathname==='/api/users/reset-password'&&req.method==='POST'){
-      if(activeUser.role!=='admin')return reply(res,403,{error:'仅管理员可以重置密码'});
+      if(principal.role!=='admin')return reply(res,403,{error:'仅管理员可以重置密码'});
       const input=await body(req);
       const ip=req.socket.remoteAddress;
-      if(!limiter.allowed(ip,activeUser.username))return reply(res,429,{error:'尝试失败次数过多，请5分钟后重试'});
-      if(!await users.authenticate(activeUser.username,input.admin_password)){limiter.fail(ip,activeUser.username);return reply(res,401,{error:'管理员当前密码错误'});}
-      limiter.success(ip,activeUser.username);
+      if(!limiter.allowed(ip,principal.username))return reply(res,429,{error:'尝试失败次数过多，请5分钟后重试'});
+      if(!await users.authenticate(principal.username,input.admin_password)){limiter.fail(ip,principal.username);return reply(res,401,{error:'管理员当前密码错误'});}
+      limiter.success(ip,principal.username);
       const result=await users.resetMember(input.username);invalidate(result.user.username);
-      await audit('password_reset',activeUser.username,result.user.username);
+      await audit('password_reset',principal.username,result.user.username);
       return reply(res,200,result);
     }
     const route=url.pathname.replace(/^\/api/,'');
-    if(!(req.method==='GET'&&getRoutes.has(route))&&!(req.method==='POST'&&postRoutes.has(route)&&['admin','operator'].includes(activeUser.role)))return reply(res,404,{error:'Unknown or unauthorized operation'});
+    const access=authorizeRoute(req.method,route,principal.role);
+    if(!access.known)return reply(res,404,{error:'Unknown or unauthorized operation'});
+    if(!access.allowed)return reply(res,403,{error:access.message});
     const data=req.method==='POST'?await body(req):undefined;
-    if(data)await audit(`operation:${route}`,activeUser.username);
-    const upstream=await forward(route+url.search,req.method,data,activeUser);
-    const bytes=Buffer.from(await upstream.arrayBuffer());
+    if(data)await audit(`operation:${route}`,principal.username);
+    const upstream=await forward(route+url.search,req.method,data,principal);
+    let bytes=Buffer.from(await upstream.arrayBuffer());
+    if(route==='/policies'&&req.method==='GET'&&principal.kind==='guest'&&upstream.status===200){
+      try{
+        const catalog=JSON.parse(bytes.toString('utf8'));
+        delete catalog.template;
+        for(const policy of catalog.policies||[])for(const version of policy.versions||[])delete version.source;
+        bytes=Buffer.from(JSON.stringify(catalog));
+      }catch{return reply(res,502,{error:'策略数据格式无效'});}
+    }
     return reply(res,upstream.status,bytes,upstream.headers.get('Content-Type')||'application/json',route==='/download'?{'Content-Disposition':`attachment; filename="${url.searchParams.get('file')?.replace(/[^a-z_.]/g,'')||'data.csv'}"`}:{});
   }catch(error){
     if(error instanceof AuthError)return reply(res,error.status,{error:error.message});

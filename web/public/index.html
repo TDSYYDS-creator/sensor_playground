@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sensor Playground · 闭环实验室</title>
-    <link rel="stylesheet" href="./style.css?v=control-center">
+    <link rel="stylesheet" href="./style.css?v=guest-readonly">
     <link rel="stylesheet" href="./digital-twin.css?v=20261203-categories">
   </head>
   <body>
@@ -29,7 +29,9 @@
         </datalist>
         <label>密码<input id="password" type="password" autocomplete="current-password" required></label>
         <button id="loginSubmit" disabled>登录控制台 →</button>
-        <p id="loginScriptStatus" role="status">页面正在初始化（尚未登录），完成后登录按钮会启用。</p>
+        <p id="loginScriptStatus" role="status">页面正在初始化（尚未登录），完成后登录与访客入口会启用。</p>
+        <button id="guestLoginSubmit" type="button" class="secondary guest-login" disabled>访客登录（仅查看数据）</button>
+        <p class="guest-login-hint">无需账号和密码。访客可查看数据与控制界面，但不能操作空调、部署策略或导出/下载数据。</p>
         <button id="changePasswordFromLogin" type="button" class="secondary">自愿修改密码</button>
         <p id="loginError" role="alert"></p>
 
@@ -383,15 +385,16 @@
             <div class="section-heading">
               <div><h2>控制工作台</h2><p id="hvacTarget" class="muted"></p></div>
               <div class="actions">
-                <button id="openPolicyImport" class="secondary" type="button">导入策略</button>
+                <button id="openPolicyImport" class="secondary" type="button" data-requires="deploy">导入策略</button>
               </div>
             </div>
-            <div class="hvac-tabs" role="group" aria-label="控制面板">
+            <p id="guestReadonlyNotice" class="guest-readonly-notice" role="status" hidden>访客模式：仅可查看数据与控制状态，空调控制和策略操作已锁定。</p>
+            <div class="hvac-tabs" role="group" aria-label="控制面板" data-requires="control">
               <button id="showManualControls" type="button" aria-pressed="true">指令控制</button>
               <button id="showAutoControls" type="button" class="secondary" aria-pressed="false">自动控制</button>
             </div>
             <div class="hvac-workbench-grid">
-              <div id="automaticControls" hidden>
+              <div id="automaticControls" hidden data-requires="control">
                 <h3>控制策略配置</h3>
                 <form id="controlForm">
                   <label>控制策略<select id="controlPolicy"></select></label>
@@ -412,7 +415,7 @@
                   <button id="startAutomatic" type="submit" disabled>启动策略</button>
                 </form>
               </div>
-              <div id="manualControls">
+              <div id="manualControls" data-requires="control">
                 <p id="manualModeHint" class="muted" hidden></p>
                 <fieldset id="cxControl" aria-label="CX-IR001 手动控制" hidden>
                   <p id="cxTarget" class="muted"></p>
@@ -524,7 +527,7 @@
           <div class="panel" hidden>
             <h2>虚拟扰动实验</h2>
 
-            <form id="disturbanceForm" class="row-form">
+            <form id="disturbanceForm" class="row-form" data-requires="control">
               <label>三台服务器功率 W（JSON）<input id="serverPowers" value="[1800,1800,1800]"></label>
               <label>室外温度 °C<input id="outdoor" type="number" value="33" min="0" max="60"></label>
               <label class="inline">开门<input id="doorOpen" type="checkbox"></label>
@@ -566,7 +569,7 @@
                 <input id="dataLive" type="checkbox">
                 实时刷新
               </label>
-              <button id="dataExport" type="button" class="secondary">导出 CSV</button>
+              <button id="dataExport" type="button" class="secondary" data-requires="download">导出 CSV</button>
             </div>
 
             <details class="data-advanced">
@@ -609,7 +612,7 @@
       <pre id="cxResult"></pre>
     </dialog>
 
-    <dialog id="policyDrawer" class="policy-drawer" aria-labelledby="policyDrawerTitle">
+    <dialog id="policyDrawer" class="policy-drawer" aria-labelledby="policyDrawerTitle" data-requires="deploy">
       <header class="section-heading">
         <h2 id="policyDrawerTitle">导入策略</h2>
         <button id="closePolicyDrawer" type="button" class="secondary" autofocus>关闭</button>
@@ -718,7 +721,7 @@
     <script src="./bootstrap.js?v=20261119-users1"></script>
     <script src="./urls.js?v=20261119-users1"></script>
     <script src="./vendor/echarts.min.js"></script>
-    <script src="./app.js?v=20261209-energy"></script>
+    <script src="./app.js?v=20261227-guest"></script>
     <script src="./digital-twin.bundle.js?v=point-focus" defer></script>
   </body>
 </html>

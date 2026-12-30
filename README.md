@@ -103,7 +103,7 @@ python launch.py
 ```
 
 
-访问 [Web Dashboard](http://127.0.0.1:3000)。现支持9位成员独立账号和原 `admin`；成员均可控制空调和部署策略，详见 `docs/USER_ACCOUNTS.md`。启动时补建缺失账号，已有成员密码持久保留，成员可凭当前密码改密。管理员密码固定为 `admin`，现有管理员账号在启动时迁移。Node后端仅使用内置模块，无需npm install。启动后浏览器可关闭，采集和控制继续运行。
+访问 [Web Dashboard](http://127.0.0.1:3000)。现支持9位成员独立账号、原 `admin` 和只读访客；成员均可控制空调和部署策略，访客无需账号密码即可进入，可查看数据与灰色锁定的控制界面，但不能操作空调、管理策略或导出/下载数据。详见 `docs/USER_ACCOUNTS.md`。启动时补建缺失账号，已有成员密码持久保留，成员可凭当前密码改密。管理员密码固定为 `admin`，现有管理员账号在启动时迁移。Node后端仅使用内置模块，无需npm install。启动后浏览器可关闭，采集和控制继续运行。
 
 本机已将 Node.js 和所需运行库固定保存在项目的 `.tools/node/` 中。启动程序优先使用这里的 Node，无需修改系统 PATH，也不依赖 Codex 的安装版本；重启电脑或更新 Codex 后仍可使用。`runtime/node_path.txt` 只记录最近使用的位置，不能代替 Node 本身。备份或移动完整项目时请一并保留 `.tools/`；若缺少运行时，可安装 Node.js 20+ 后重新打开终端，或将 `PLAYGROUND_NODE` 设为有效的 node.exe 完整路径。
 
@@ -201,7 +201,7 @@ node --check web/public/app.js
 
 ## 网络、权限与实物接入边界
 
-当前仅网页按已授权的校园网配置监听0.0.0.0:3000；Python API和Modbus继续仅监听loopback，不新增公网入口。Python API 使用独立随机 Bearer token；Node 使用 HttpOnly/SameSite 会话、CSRF 校验、来源校验、登录限流和操作审计。当前实现9位独立成员账号及admin。9位成员均有控制/部署权限；仅admin可查看账号管理和重置成员密码。支持自愿修改密码、凭据版本使旧会话失效，完整使用说明见USER_ACCOUNTS.md。后续调整局域网监听可修改 `web.host`；访问应通过学校授权网络或TLS反向代理；Python 和 Modbus 继续保持 loopback。`runtime/session.json` 含本地停止服务所需的令牌，不应共享、上传或开放该目录。生产运行需要由部署人员配置 OS 账号权限、TLS 和独立保护。
+当前仅网页按已授权的校园网配置监听0.0.0.0:3000；Python API和Modbus继续仅监听loopback，不新增公网入口。Python API 使用独立随机 Bearer token；Node 使用 HttpOnly/SameSite 会话、CSRF 校验、来源校验、登录限流和操作审计。当前实现9位独立成员账号、admin 和一键只读访客：9位成员均有控制/部署/下载权限，admin另有账号管理权限；访客可查看实时与历史数据、控制界面及状态，但控制、策略、账号、导出和下载接口均由统一权限层拒绝。支持自愿修改密码、凭据版本使旧会话失效，完整使用说明见USER_ACCOUNTS.md。后续调整局域网监听可修改 `web.host`；访问应通过学校授权网络或TLS反向代理；Python 和 Modbus 继续保持 loopback。`runtime/session.json` 含本地停止服务所需的令牌，不应共享、上传或开放该目录。生产运行需要由部署人员配置 OS 账号权限、TLS 和独立保护。
 
 本次没有连接真实串口。`sensor_mode` / `ac_mode` 默认 simulation，硬件模式默认拒绝。实物到货后应依次核对：
 

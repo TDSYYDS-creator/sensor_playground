@@ -51,12 +51,16 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(len(points),38)
         self.assertEqual({p.slave_id for p in points},set(range(2,9))|{18}|set(range(19,27)))
         hardware = self.registry.measurements('hardware')
-        self.assertEqual({p.slave_id for p in hardware}, set(range(2, 12)) | {18} | set(range(19, 27)) | {28, 29} | {32, 33})
+        self.assertEqual({p.slave_id for p in hardware}, set(range(2, 12)) | {18} | set(range(19, 27)) | {28, 29, 30, 32, 33})
         co2_points = [p for p in hardware if p.measurement == "co2"]
         self.assertEqual([(p.sensor_id, p.slave_id, p.register_address, p.function_code, p.register_count)
                           for p in co2_points],
                          [("DEV_28", 28, 5, 3, 1), ("DEV_29", 29, 5, 3, 1)])
         self.assertEqual([decode_value(p, [633]) for p in co2_points], [633, 633])
+        light = next(p for p in hardware if p.sensor_id == "DEV_30")
+        self.assertEqual((light.slave_id, light.function_code, light.register_address, light.register_count),
+                         (30, 3, 0x0002, 2))
+        self.assertEqual(decode_value(light, [0x0003, 0x0D40]), 200000)
         meter_points = [p for p in hardware if p.bus == 'power_meters']
         self.assertEqual(len(meter_points), 15)
         for address in (9, 10, 11):
@@ -138,10 +142,11 @@ class RegistryTests(unittest.TestCase):
     def test_pending_points_never_gain_simulated_values(self):
         rows=self.registry.status([], 'simulation',20,utcnow())
         self.assertEqual(sum(p['quality']=='channel_pending' for p in rows),0)
-        self.assertEqual(sum(p['binding_status']=='ready' for p in rows),78)
+        self.assertEqual(sum(p['binding_status']=='ready' for p in rows),79)
         self.assertTrue(all(p['value'] is None for p in rows))
-        self.assertTrue(all(p['quality']=='protocol_pending' for p in rows
-                            if p['sensor_id'] in ('DEV_27','DEV_30')))
+        self.assertEqual({p['sensor_id']: p['quality'] for p in rows
+                          if p['sensor_id'] in ('DEV_27', 'DEV_30')},
+                         {'DEV_27': 'protocol_pending', 'DEV_30': 'waiting'})
 
     def test_registry_simulator_parser_and_stale_status(self):
         registry=self.registry;points=registry.measurements('simulation')

@@ -18,7 +18,7 @@ async function fixture(work){
 
 test('All 9 specified accounts initialized with exact passwords and full control/deployment access',async()=>fixture(async users=>{
   assert.equal(seeds.length,9);assert.equal(users.list().length,10);
-  for(const seed of seeds){const user=await users.authenticate(seed.username,seed.initials+seed.initials);assert.equal(user.username,seed.username);const publicData=users.list().find(u=>u.username===seed.username);assert.deepEqual(publicData.permissions,{control:true,deploy:true,manage_users:false});assert.equal(publicData.initial_password,true);}
+  for(const seed of seeds){const user=await users.authenticate(seed.username,seed.initials+seed.initials);assert.equal(user.username,seed.username);const publicData=users.list().find(u=>u.username===seed.username);assert.deepEqual(publicData.permissions,{control:true,deploy:true,manage_users:false,download:true});assert.equal(publicData.initial_password,true);}
   assert.ok(await users.authenticate('  wu   YIHUI ','WYHWYH'));
   assert.equal(await users.authenticate('WU Yihui','wyhwyh'),null);
   assert.ok(await users.authenticate('ZHU Qi','ZQZQ'));

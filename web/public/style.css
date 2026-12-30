@@ -122,6 +122,33 @@ button:hover {
 button:disabled {
   opacity: .4;
   cursor: not-allowed;
+  filter: grayscale(1);
+}
+
+button:disabled:hover {
+  filter: grayscale(1);
+}
+
+/* Guest read-only controls stay visible, greyed out and non-interactive. */
+.permission-locked {
+  opacity: .42;
+  filter: grayscale(1);
+  pointer-events: none;
+  user-select: none;
+}
+
+.permission-locked * {
+  pointer-events: none !important;
+}
+
+.guest-readonly-notice {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border: 1px solid #3a5362;
+  border-radius: 8px;
+  background: #101d27;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 input,select,textarea {
@@ -202,6 +229,16 @@ textarea {
 
 .login p {
   color: var(--muted);
+}
+
+.login .guest-login {
+  margin-top: 22px;
+}
+
+.login .guest-login-hint {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  line-height: 1.55;
 }
 
 #shell {

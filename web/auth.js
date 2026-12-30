@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {promisify} = require('node:util');
+const {permissionsFor} = require('./permissions');
 const scrypt = promisify(crypto.scrypt);
 const OPTIONS = {N:16384,r:8,p:1,maxmem:64*1024*1024};
 const ADMIN_PASSWORD = 'admin';
@@ -32,7 +33,7 @@ function validateRecord(record) {
   if(!normalizeUsername(record.username)||!['admin','operator'].includes(record.role)||!Number.isSafeInteger(record.credential_version)||record.credential_version<1||!p||p.scheme!=='scrypt'||p.N!==OPTIONS.N||p.r!==8||p.p!==1||!/[a-f0-9]{32}/.test(p.salt)||p.salt.length!==32||!/[a-f0-9]{128}/.test(p.hash)||p.hash.length!==128)throw new Error('Invalid user database; existing passwords were not overwritten');
 }
 function publicUser(record) {
-  return {username:record.username,role:record.role,initial_password:record.initial_password,password_changed_at:record.updated_at,permissions:{control:true,deploy:true,manage_users:record.role==='admin'}};
+  return {username:record.username,role:record.role,initial_password:record.initial_password,password_changed_at:record.updated_at,permissions:permissionsFor(record.role)};
 }
 
 class UserStore {

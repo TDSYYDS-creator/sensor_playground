@@ -3,7 +3,7 @@ import json
 import math
 from pathlib import Path
 
-from sensor_platform.config import Measurement, active_measurements
+from sensor_platform.config import Measurement, active_measurements, register_formats
 
 REGISTRY_PATH = Path(__file__).resolve().parents[1] / "configs" / "devices.json"
 # 寄存器地址  测量名，寄存器地址，数据类型，单位
@@ -13,7 +13,7 @@ PROTOCOLS = {
     "zs_pt100": [("temperature", None, "SignMagnitude16", "°C")],  # 所有PT100
     "tastek_co2_v1_6": [("co2", 0x0005, "UInt16", "ppm")],   # CO2浓度
     "door_open_close": [("door", 0x0000, "UInt16", "0关/1开")],    # 门磁开关
-    "xda_4": [("illuminance", 0x0000, "UInt16", "lx", 10.0)],   # 光照强度
+    "xda_4": [("illuminance", 0x0002, "UInt32", "lx", 1.0)],   # 200000 lx 量程，FC03，高字在前
     "site_power_meter": [                   # 功率计
         ("voltage", 0x00, "Float32", "V"),
         ("current", 0x02, "Float32", "A"),
@@ -119,7 +119,7 @@ class DeviceRegistry:
                              "channel": channel, "column": entry["id"] if channel in (None, 1) else f"{entry['id']}_CH{channel}",
                              "register_address": register,
                              "function_code": 4 if power_meter or protocol in ("zs_pt100", "door_open_close", "mppt", "coulomb_meter") else 3 if protocol else None,
-                             "register_count": 2 if power_meter else 1,
+                             "register_count": register_formats[data_type][1] if data_type else 1,
                              "scale_factor": extra[0] if extra else default_scale,
                              "offset": 1.0 if protocol == "door_open_close" else 0.0,
                              "bus": device.get("bus", "sensors"),
