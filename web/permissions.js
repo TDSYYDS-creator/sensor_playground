@@ -19,6 +19,8 @@ const ROUTE_PERMISSIONS = Object.freeze({
   'GET /runs':null,
   'GET /policies':null,
   'GET /download':'download',
+  'GET /export':'download',
+  'GET /export/meta':'download',
   'GET /policies/source':'deploy',
   'POST /ac/manual':'control',
   'POST /manual':'control',

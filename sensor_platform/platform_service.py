@@ -2,10 +2,12 @@
 import argparse
 import asyncio
 from collections import deque
+import csv
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hmac
+import io
 import json
 import logging
 import math
@@ -371,7 +373,7 @@ class Runtime:
             parsed=parsed.replace(tzinfo=timezone.utc)
         return parsed
 
-    def series(self, query):
+    def series_spec(self, query, raw=False):
         now=utcnow()
         from_text=(query.get("from") or [None])[0]
         to_text=(query.get("to") or [None])[0]
@@ -388,7 +390,9 @@ class Runtime:
             cfg=getattr(self,"cfg",None) or {}
             interval_ms=max(1,int(float(cfg.get("sampling_interval",1))*1000))
         bucket_text=(query.get("bucket") or [None])[0]
-        if bucket_text:
+        if raw:
+            bucket_ms=0
+        elif bucket_text:
             bucket_ms=max(1000,int(float(bucket_text)*1000))
         elif span_ms<=0 or span_ms/interval_ms<=MAX_SERIES_POINTS:
             bucket_ms=0
@@ -397,23 +401,51 @@ class Runtime:
             bucket_ms=int(math.ceil(bucket_ms/1000.0)*1000)
         keys=[]
         for value in query.get("series",[]):
-            keys.extend(k for k in value.split(",") if k)
+            keys.extend(k for k in value.split(",") if k and k not in keys)
         catalog={item["key"]:item for group in self.catalog(segment)["groups"] for item in group["series"]}
         bindings={key:(item["slave_id"],item["channel"]) for key,item in catalog.items()
                   if item.get("slave_id") is not None and item.get("channel") is not None}
-        raw=self.storage.series(keys, int(start.timestamp()*1000), int(end.timestamp()*1000),
-                                bucket_ms, segment, bindings, source)
+        return {"start":start,"end":end,"from_ms":int(start.timestamp()*1000),"to_ms":int(end.timestamp()*1000),
+                "bucket_ms":bucket_ms,"interval_ms":interval_ms,"source":source,"segment":segment,
+                "keys":keys,"catalog":catalog,"bindings":bindings,"raw":bool(raw)}
+
+    def series_payload(self, spec, raw):
         result=[]
         for item in raw:
-            meta=catalog.get(item["key"],{})
+            meta=spec["catalog"].get(item["key"],{})
             result.append({
                 **item,
                 "label":meta.get("label",item["key"]),
                 "unit":meta.get("unit",""),
                 "group":meta.get("group","other"),
             })
-        return {"from":start.isoformat(),"to":end.isoformat(),"bucket_ms":bucket_ms,
-                "interval_ms":interval_ms,"source":source,"series":result}
+        return {"from":spec["start"].isoformat(),"to":spec["end"].isoformat(),"bucket_ms":spec["bucket_ms"],
+                "interval_ms":spec["interval_ms"],"source":spec["source"],"series":result}
+
+    def series(self, query):
+        spec=self.series_spec(query)
+        raw=self.storage.series(spec["keys"], spec["from_ms"], spec["to_ms"],
+                                spec["bucket_ms"], spec["segment"], spec["bindings"], spec["source"])
+        return self.series_payload(spec, raw)
+
+    def iter_series(self, spec):
+        for key in spec["keys"]:
+            meta=spec["catalog"].get(key,{})
+            if spec.get("raw"):
+                points=self.storage.iter_series(key, spec["from_ms"], spec["to_ms"],
+                                                spec["segment"], spec["bindings"], spec["source"])
+            else:
+                points=self.storage.series([key], spec["from_ms"], spec["to_ms"],
+                                           spec["bucket_ms"], spec["segment"], spec["bindings"], spec["source"])[0]["points"]
+            yield {"key":key,"points":points,"label":meta.get("label",key),
+                   "unit":meta.get("unit",""),"group":meta.get("group","other")}
+
+    @staticmethod
+    def estimate_export_rows(spec):
+        if not spec["keys"] or spec["to_ms"] < spec["from_ms"]:
+            return 0
+        per_series=max(1, spec["to_ms"] // max(1, spec["interval_ms"]) - spec["from_ms"] // max(1, spec["interval_ms"]) + 1)
+        return len(spec["keys"]) * per_series
 
     def observation(self):
         with self.state_lock:
@@ -737,6 +769,40 @@ def handler_for(runtime,token):
             self.send_header("Cache-Control","no-store")
             self.end_headers()
             self.wfile.write(body)
+        def export_series(self,query):
+            spec=runtime.series_spec(query, raw=True)
+            filename=(f"runtime-raw-{spec['start'].strftime('%Y%m%dT%H%M%SZ')}"
+                      f"-{spec['end'].strftime('%Y%m%dT%H%M%SZ')}.csv")
+            self.send_response(200)
+            self.send_header("Content-Type","text/csv; charset=utf-8")
+            self.send_header("Content-Disposition",f'attachment; filename="{filename}"')
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.end_headers()
+            columns=["timestamp","series","key","value","unit","quality","source"]
+            try:
+                header=io.StringIO()
+                csv.writer(header,lineterminator="\n").writerow(columns)
+                self.wfile.write(b"\xef\xbb\xbf"+header.getvalue().encode("utf-8"))
+                self.wfile.flush()
+                for item in runtime.iter_series(spec):
+                    output=io.StringIO()
+                    writer=csv.writer(output,lineterminator="\n")
+                    for point in item["points"]:
+                        stamp=datetime.fromtimestamp(point["t"]/1000,timezone.utc).isoformat(
+                            timespec="milliseconds").replace("+00:00","Z")
+                        writer.writerow([stamp,item["label"],item["key"],
+                                         "" if point.get("v") is None else point["v"],
+                                         item["unit"],point.get("q") or "",spec["source"]])
+                    if output.tell():
+                        self.wfile.write(output.getvalue().encode("utf-8"))
+                        self.wfile.flush()
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+                return
+            except Exception:
+                logging.exception("CSV export failed after response started")
+                self.close_connection=True
+
         def do_GET(self):
             if not hmac.compare_digest(self.headers.get("Authorization",""),"Bearer "+token):
                 self.reply(401,{"error":"Authentication required"}); return
@@ -749,6 +815,13 @@ def handler_for(runtime,token):
                     result=runtime.catalog(q.get("segment_id",[None])[0] or None)
                 elif url.path=="/series": 
                     result=runtime.series(q)
+                elif url.path=="/export":
+                    self.export_series(q); return
+                elif url.path=="/export/meta":
+                    spec=runtime.series_spec(q, raw=True)
+                    result={"raw":True,"series":len(spec["keys"]),"interval_ms":spec["interval_ms"],
+                            "from":spec["start"].isoformat(),"to":spec["end"].isoformat(),
+                            "estimated_rows":runtime.estimate_export_rows(spec)}
                 elif url.path=="/server-history":
                     result={"rows":runtime.server_history()}
                 elif url.path=="/policies": 

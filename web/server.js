@@ -5,6 +5,8 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {promisify}=require('node:util');
+const {Readable}=require('node:stream');
+const {pipeline}=require('node:stream/promises');
 const gzip=promisify(require('node:zlib').gzip);
 const {contentSecurityPolicy}=require('./security');
 const {UserStore,AuthLimiter,AuthError,publicUser}=require('./auth');
@@ -26,7 +28,8 @@ for(const origin of trustedProxyOrigins){const parsed=new URL(origin);if(parsed.
 const csp=contentSecurityPolicy(cfg.web);
 const SESSION_TTL=8*3600*1000,GUEST_SESSION_LIMIT=256;
 function equal(a,b){const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&crypto.timingSafeEqual(x,y);}
-function reply(res,status,body,type='application/json',extra={}){res.writeHead(status,{'X-Playground-Instance':process.env.PLAYGROUND_INSTANCE_ID||'','Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':csp,...extra});res.end(Buffer.isBuffer(body)||typeof body==='string'?body:JSON.stringify(body));}
+function responseHeaders(type='application/json',extra={}){return {'X-Playground-Instance':process.env.PLAYGROUND_INSTANCE_ID||'','Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':csp,...extra};}
+function reply(res,status,body,type='application/json',extra={}){res.writeHead(status,responseHeaders(type,extra));res.end(Buffer.isBuffer(body)||typeof body==='string'?body:JSON.stringify(body));}
 function acceptsGzip(header=''){
   const encodings=new Map(header.toLowerCase().split(',').map(value=>{
     const [name,quality='q=1']=value.trim().split(/\s*;\s*/);
@@ -62,7 +65,8 @@ async function serveCachedAsset(req,res,file,type){
   return reply(res,200,content,type,headers);
 }
 async function body(req){let size=0,parts=[];for await(const part of req){size+=part.length;if(size>100000)throw new AuthError('请求内容过大');parts.push(part);}let data;try{data=JSON.parse(Buffer.concat(parts).toString('utf8')||'{}');}catch{throw new AuthError('请求必须是有效JSON');}if(!data||typeof data!=='object'||Array.isArray(data))throw new AuthError('请求必须是JSON对象');return data;}
-async function forward(route,method='GET',data,actor){return fetch(`http://${cfg.api.host}:${cfg.api.port}${route}`,{method,headers:{Authorization:`Bearer ${apiToken}`,'Content-Type':'application/json',...(actor?{'X-Playground-Actor':encodeURIComponent(actor.username),'X-Playground-Role':actor.role}:{})},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(15000)});}
+function upstreamHeaders(actor){return {Authorization:`Bearer ${apiToken}`,'Content-Type':'application/json',...(actor?{'X-Playground-Actor':encodeURIComponent(actor.username),'X-Playground-Role':actor.role}:{})};}
+async function forward(route,method='GET',data,actor,timeout=15000){return fetch(`http://${cfg.api.host}:${cfg.api.port}${route}`,{method,headers:upstreamHeaders(actor),body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(timeout)});}
 async function audit(event,actor,target=''){
   await users.audit(event,actor,target);
   // Account management remains available if the collector is temporarily offline.
@@ -164,7 +168,20 @@ const server=http.createServer(async(req,res)=>{
     if(!access.allowed)return reply(res,403,{error:access.message});
     const data=req.method==='POST'?await body(req):undefined;
     if(data)await audit(`operation:${route}`,principal.username);
-    const upstream=await forward(route+url.search,req.method,data,principal);
+    if(route==='/export'&&req.method==='GET'){
+      const upstream=await fetch(`http://${cfg.api.host}:${cfg.api.port}${route}${url.search}`,{method:'GET',headers:upstreamHeaders(principal),signal:AbortSignal.timeout(15*60*1000)});
+      if(!upstream.ok||!upstream.body){
+        const bytes=Buffer.from(await upstream.arrayBuffer());
+        return reply(res,upstream.status,bytes,upstream.headers.get('Content-Type')||'application/json');
+      }
+      res.writeHead(upstream.status,responseHeaders(upstream.headers.get('Content-Type')||'text/csv; charset=utf-8',{
+        'Content-Disposition':upstream.headers.get('Content-Disposition')||'attachment; filename="runtime-data.csv"'
+      }));
+      await pipeline(Readable.fromWeb(upstream.body),res);
+      return;
+    }
+    const timeout=route==='/series'?120000:['/history','/download','/server-history'].includes(route)?60000:15000;
+    const upstream=await forward(route+url.search,req.method,data,principal,timeout);
     let bytes=Buffer.from(await upstream.arrayBuffer());
     if(route==='/policies'&&req.method==='GET'&&principal.kind==='guest'&&upstream.status===200){
       try{
@@ -176,9 +193,11 @@ const server=http.createServer(async(req,res)=>{
     }
     return reply(res,upstream.status,bytes,upstream.headers.get('Content-Type')||'application/json',route==='/download'?{'Content-Disposition':`attachment; filename="${url.searchParams.get('file')?.replace(/[^a-z_.]/g,'')||'data.csv'}"`}:{});
   }catch(error){
+    if(res.headersSent){res.destroy();return;}
     if(error instanceof AuthError)return reply(res,error.status,{error:error.message});
+    if(error.name==='TimeoutError'||error.message==='The operation was aborted due to timeout'||['UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(error.code))return reply(res,504,{error:'数据服务响应超时，请缩小时间范围或减少测点后重试。'});
     if(error.cause||error.message==='fetch failed')return reply(res,502,{error:'数据服务未连接，请重新启动平台，并保持启动窗口打开。'});
-    console.error('Dashboard request failed:',error.message);
+    console.error(`Dashboard request failed (${req.method} ${(req.url||'').split('?')[0]}):`,error.message);
     return reply(res,500,{error:'操作未完成，请检查服务日志'});
   }
 });

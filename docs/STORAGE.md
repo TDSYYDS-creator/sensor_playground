@@ -123,7 +123,10 @@ quality
 
 - `/catalog` 返回按环境、服务器测点、空调、玻璃房壁、能源、服务器硬件分组的可选测点；
 - `/series?from=<ISO时间>&to=<ISO时间>&series=<key1,key2>&segment_id=<可选>` 返回指定时间范围的曲线；
-- 后端按时间跨度自动选择降采样桶（5 秒到 5 分钟），避免一次返回过多原始样本；
+- `/export?from=<ISO时间>&to=<ISO时间>&series=<key1,key2>&source=<hardware|simulated>` 由服务端流式生成当前筛选范围的**原始采样 CSV**：不按 `MAX_SERIES_POINTS` 聚合、不截断 5000 条，按每个测点自身采样时间逐条导出（含失败/空值及质量标记）；需要 `download` 权限，访客返回 403，文件带 UTF-8 BOM 和 `runtime-raw-<起止UTC时间>.csv` 文件名；
+- `/export/meta?from=...&to=...&series=...&source=...` 返回原始导出的测点数、估算采样间隔和预计记录数，供前端提示和格式校验；
+- 历史查询使用独立只读 SQLite 连接（WAL），整月聚合或流式导出不会占用采样写入的锁，也不会阻塞 `/status`；
+- `/series` 图表查询仍按时间跨度自动选择降采样桶（5 秒到 5 分钟），避免一次返回过多原始样本；运行数据页的“导出原始 CSV”与图表聚合相互独立，由浏览器直接流式下载，不把整月文件装入浏览器内存；
 - `samples`、`energy_samples`、`server_samples` 均包含 `ts_ms` 毫秒时间戳及范围查询索引；
 - 旧数据库首次启动时自动补充并回填 `ts_ms`，不需要手工迁移；
 - 图表使用项目内 `web/public/vendor/echarts.min.js`，不依赖 CDN。

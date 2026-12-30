@@ -29,7 +29,7 @@ async function main() {
   function element(id) {if(!elements.has(id))elements.set(id,{hidden:false,disabled:true,value:'',options:[],addEventListener(){},textContent:'',innerHTML:''});return elements.get(id);}
   const browser = {location:{href:page},addEventListener(){}};
   const documentStub = {getElementById:element,querySelectorAll:()=>[]};
-  const context = vm.createContext({window:browser,document:documentStub,URL,URLSearchParams,AbortSignal,setInterval:()=>0,setTimeout:()=>0,clearTimeout(){},fetch:async()=>({ok:false,status:401,headers:{get:()=> 'application/json'},json:async()=>({error:'Sign in required'})}),SF_FUNC_GETATT:(obj,key)=>key===1?element:key===4?obj.location:obj.href});
+  const context = vm.createContext({window:browser,document:documentStub,URL,URLSearchParams,AbortController,AbortSignal,setInterval:()=>0,setTimeout:()=>0,clearTimeout(){},fetch:async()=>({ok:false,status:401,headers:{get:()=> 'application/json'},json:async()=>({error:'Sign in required'})}),SF_FUNC_GETATT:(obj,key)=>key===1?element:key===4?obj.location:obj.href});
   for (const file of ['bootstrap.js','urls.js','app.js']) {
     let code = fs.readFileSync(path.join(__dirname,'public',file),'utf8');
     code = code.replaceAll('document.getElementById(', 'SF_FUNC_GETATT(document,0000+1)(');
@@ -47,6 +47,8 @@ async function main() {
     upstreamPaths.push(req.method+' '+req.url.split('?')[0]);
     if(req.headers.authorization!=='Bearer '+token) {res.writeHead(401);res.end();return;}
     if(req.url.startsWith('/download')) {res.writeHead(200,{'Content-Type':'text/csv'});res.end('action_id,T_set\nsimulated,24\n');return;}
+    if(req.url.startsWith('/export/meta')) {res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({raw:true,series:1,interval_ms:30000,estimated_rows:10}));return;}
+    if(req.url.startsWith('/export')) {res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="runtime-raw-test.csv"'});res.end('timestamp,series,key,value,unit,quality,source\n2026-12-01T00:00:00.000Z,测试,key,1,°C,ok,hardware\n');return;}
     res.writeHead(200,{'Content-Type':'application/json'});
     res.end(JSON.stringify(req.url==='/status'?{points:[],simulation_mode:'simulated'}:req.url.split('?')[0]==='/policies'?{policies:[{name:'ExperimentPolicy',deployed:false,version:null,versions:[{version:'abc',created_at:'2026-01-01T00:00:00+00:00',source:'PRIVATE_SOURCE',validation_cases:[],closed_loop_validation:{duration_seconds:1}}]}],template:'PRIVATE_TEMPLATE'}:{ok:true}));
   });
@@ -123,6 +125,8 @@ async function main() {
     }
     const beforeBlocked=upstreamPaths.length;
     check('Guest cannot download CSV',(await request(prefix+'api/download?file=actions.csv')).status===403);
+    check('Guest cannot use streaming CSV export',(await request(prefix+'api/export?series=sensor%3ADEV_20%3Atemperature%3ADEV_20&source=hardware')).status===403);
+    check('Guest cannot read raw export metadata',(await request(prefix+'api/export/meta?series=sensor%3ADEV_20%3Atemperature%3ADEV_20&source=hardware')).status===403);
     check('Guest cannot read imported policy source',(await request(prefix+'api/policies/source?name=RBC')).status===403);
     assert.equal((await request(prefix+'api/users')).status,403);
     assert.equal((await request(prefix+'api/users/reset-password',{data:{username:'TAN Disheng'},csrf:guestInfo.csrf})).status,403);
@@ -130,7 +134,7 @@ async function main() {
     const guestControlRoutes=['ac/manual','manual','control','intervals','policies/save','policies/deploy','policies/deactivate','align','disturbances'];
     for(const route of guestControlRoutes)assert.equal((await request(prefix+'api/'+route,{data:{test:true},csrf:guestInfo.csrf})).status,403,route);
     check('Guest is denied every control, strategy, download and account route even with valid CSRF',true);
-    check('Blocked guest requests never reach the collector',!upstreamPaths.slice(beforeBlocked).some(path=>/ (\/download|\/manual|\/ac\/manual|\/control|\/intervals|\/policies\/source|\/policies\/save|\/policies\/deploy|\/policies\/deactivate|\/align|\/disturbances|\/users)(\?|$)/.test(path)));
+    check('Blocked guest requests never reach the collector',!upstreamPaths.slice(beforeBlocked).some(path=>/ (\/download|\/export(?:\/meta)?|\/manual|\/ac\/manual|\/control|\/intervals|\/policies\/source|\/policies\/save|\/policies\/deploy|\/policies\/deactivate|\/align|\/disturbances|\/users)(\?|$)/.test(path)));
     check('Guest logout requires CSRF',(await request(prefix+'api/logout',{data:{}})).status===403);
     check('Guest logout invalidates session',(await request(prefix+'api/logout',{data:{},csrf:guestInfo.csrf})).status===200&&(await request(prefix+'api/session')).status===401);
     cookie='';
@@ -151,6 +155,9 @@ async function main() {
     const downloadUrl=new URL(appUrl('api/download?file=actions.csv',page));
     const download=await request(downloadUrl.pathname+downloadUrl.search);
     check('CSV download retains VPN prefix',download.status===200&&(await download.text()).startsWith('action_id,'));
+    const exportUrl=new URL(appUrl('api/export?series=sensor%3ADEV_20%3Atemperature%3ADEV_20&source=hardware',page));
+    const exported=await request(exportUrl.pathname+exportUrl.search);
+    check('Streaming CSV export retains VPN prefix, filename and UTF-8 content',exported.status===200&&exported.headers.get('content-type').startsWith('text/csv')&&exported.headers.get('content-disposition').includes('runtime-raw-test.csv')&&(await exported.text()).startsWith('timestamp,series,key,value,unit,quality,source'));
     check('Logout invalidates session',(await request(prefix+'api/logout',{data:{},csrf:auth.csrf})).status===200&&(await request(prefix+'api/session')).status===401);
     // Direct LAN browsing must continue working without a gateway Origin.
     const direct=await fetch(`http://127.0.0.1:${port}/api/login`,{method:'POST',headers:{'Content-Type':'application/json',Origin:`http://127.0.0.1:${port}`},body:JSON.stringify({username:'admin',password})});

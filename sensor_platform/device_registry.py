@@ -112,7 +112,7 @@ class DeviceRegistry:
                 if protocol == "zs_pt100" and channel is not None:
                     register = channel - 1
                 reason = ("protocol_pending" if not protocol else "channel_pending" if channel is None else "disabled" if not device["enabled"] else "ready")
-                default_scale = -1.0 if protocol == "door_open_close" else 1.0 if power_meter or protocol == "tastek_co2_v1_6" else 0.1
+                default_scale = 1.0 if power_meter or protocol in ("door_open_close", "tastek_co2_v1_6") else 0.1
                 rows.append({"id": f"{entry['id']}:{measurement}", "sensor_id": entry["id"],
                              "sensor_name": entry["name"], "location": entry["name"],
                              "measurement": measurement, "unit": unit, "slave_id": device["address"],
@@ -121,7 +121,7 @@ class DeviceRegistry:
                              "function_code": 4 if power_meter or protocol in ("zs_pt100", "door_open_close", "mppt", "coulomb_meter") else 3 if protocol else None,
                              "register_count": register_formats[data_type][1] if data_type else 1,
                              "scale_factor": extra[0] if extra else default_scale,
-                             "offset": 1.0 if protocol == "door_open_close" else 0.0,
+                             "offset": 0.0,
                              "bus": device.get("bus", "sensors"),
                              "data_type": data_type, "protocol": protocol, "binding_status": reason,
                              "installed": entry.get("installed", device["installed"]),

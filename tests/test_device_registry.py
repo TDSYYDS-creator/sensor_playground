@@ -101,6 +101,15 @@ class RegistryTests(unittest.TestCase):
         self.assertAlmostEqual(decode_value(points['DEV_32:pv_energy_total'], [123]), 12.3)
         self.assertAlmostEqual(decode_value(points['DEV_33:battery_voltage'], [1240]), 12.4)
 
+    def test_door_contact_zero_is_closed_and_one_is_open(self):
+        door = next(p for p in self.registry.measurements('hardware')
+                    if p.sensor_id == 'DEV_18' and p.measurement == 'door')
+        self.assertEqual((door.function_code, door.scale_factor, door.offset), (4, 1.0, 0.0))
+        self.assertEqual(decode_value(door, [0]), 0.0)
+        self.assertEqual(decode_value(door, [1]), 1.0)
+        with self.assertRaises(ValueError):
+            decode_value(door, [2])
+
     def test_manual_examples_and_fault_do_not_pollute_csv(self):
         points = self.registry.measurements('simulation')
         temp = next(p for p in points if p.sensor_id=='DEV_19' and p.measurement=='temperature')

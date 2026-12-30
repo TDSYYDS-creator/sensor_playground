@@ -31,17 +31,41 @@ function notice(message, error = false) {
   noticeTimer = setTimeout(() => $('notice').hidden = true, 9000);
 }
 
-async function api(route, data) {
-  const r = await fetch(window.playgroundAppUrl('api' + route), {
-    method: data === undefined ? 'GET' : 'POST',
-    credentials: 'same-origin',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-CSRF-Token': csrf
-    },
-    body: data === undefined ? undefined : JSON.stringify(data),
-    signal: AbortSignal.timeout(20000)
-  });
+async function api(route, data, options = {}) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeout ?? 20000);
+  const abortFromCaller = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener('abort', abortFromCaller, {once: true});
+  }
+  let r;
+  try {
+    r = await fetch(window.playgroundAppUrl('api' + route), {
+      method: data === undefined ? 'GET' : 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': csrf
+      },
+      body: data === undefined ? undefined : JSON.stringify(data),
+      signal: controller.signal
+    });
+  } catch (error) {
+    if (timedOut) {
+      const timeoutError = Error(options.timeoutMessage || '请求超时，请稍后重试。');
+      timeoutError.code = 'TIMEOUT';
+      throw timeoutError;
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+    options.signal?.removeEventListener('abort', abortFromCaller);
+  }
   if (!(r.headers.get('Content-Type') || '').includes('application/json')) throw Error('登录或数据请求未返回有效响应，请确认学校VPN仍已登录，再刷新页面。');
   const result = await r.json();
   if (!r.ok) {
@@ -73,7 +97,7 @@ function applyRoleUi() {
     const locked = !can(el.dataset.requires);
     if (el.matches('button')) {
       el.disabled = locked;
-      if (el.id === 'dataExport') el.title = locked ? '访客不可导出或下载数据' : '';
+      if (el.id === 'dataExport') el.title = locked ? '访客不可导出或下载数据' : '按原始采样频率导出当前范围全部记录（不聚合）';
       if (el.id === 'openPolicyImport') el.title = locked ? '访客不可导入或部署策略' : '';
     } else {
       if (locked && el.tagName === 'DIALOG' && el.open) el.close();
@@ -87,6 +111,7 @@ function applyRoleUi() {
 function resetSessionView() {
   csrf = '';
   currentUser = null;
+  dataAbortController?.abort();
   controlStatusOnline = false;
   controlLogRequest++;
   controlLogSegment = null;
@@ -1393,7 +1418,10 @@ async function poll() {
     $('hvacMode').textContent = '状态未连接';
     updateControlButtons();
     renderServerTelemetry({ quality: 'offline' });
-    $('connection').textContent = e.status === 502 ? '数据服务未连接' : e.status === 401 ? '请重新登录' : '网页连接中断';
+    $('connection').textContent = e.status === 502 ? '数据服务未连接'
+      : e.status === 401 ? '请重新登录'
+      : e.status === 504 || e.code === 'TIMEOUT' ? '数据服务响应超时'
+      : '网页连接中断';
     $('connection').title = e.message;
     $('connection').className = 'status error';
     $('doorStatus').hidden = true;
@@ -1748,6 +1776,9 @@ let dataExpandedView = null;
 let dataChartInstances = [];
 let dataLastResponse = null;
 let dataRequestId = 0;
+let dataAbortController = null;
+let dataExporting = false;
+let rawExportFrame = null;
 let dataLiveTimer = null;
 let dataActiveRange = '1h';
 const DATA_SOURCE = 'hardware';
@@ -2096,37 +2127,54 @@ function renderDataTable(result) {
     '</tbody>';
 }
 
+function selectedDataKeys() {
+  if (!dataCatalog) return [];
+  const available = new Set(dataCatalog.groups.flatMap(group => group.series.map(item => item.key)));
+  return [...new Set(dataCards.flatMap(card => [...card.keys]))].filter(key => available.has(key));
+}
+
 async function refreshData() {
   const request = ++dataRequestId;
-  if (!dataCatalog) await loadDataCatalog();
-  if (request !== dataRequestId) return;
-  if (dataActiveRange !== 'custom') setDataRange(dataActiveRange);
-  syncDataCards();
-  const available = new Set(dataCatalog.groups.flatMap(group => group.series.map(item => item.key)));
-  const keys = [...new Set(dataCards.flatMap(card => [...card.keys]))].filter(key => available.has(key));
-  if (!keys.length) {
-    dataLastResponse = null;
-    renderDataCharts(null);
-    $('dataTable').innerHTML = '';
-    $('dataStatus').textContent = '未选择测点';
-    return;
-  }
-  const {from, to} = dataQueryRange();
-  const query = new URLSearchParams({from: from.toISOString(), to: to.toISOString(), series: keys.join(',')});
-  query.set('source', DATA_SOURCE);
-  $('dataStatus').textContent = '正在查询数据库…';
+  dataAbortController?.abort();
+  const controller = new AbortController();
+  dataAbortController = controller;
   try {
-    const result = await api('/series?' + query);
+    if (!dataCatalog) await loadDataCatalog();
     if (request !== dataRequestId) return;
-    dataLastResponse = result;
-    renderDataCharts(result);
-    renderDataTable(result);
-    const count = result.series.reduce((sum, item) => sum + item.points.length, 0);
-    $('dataStatus').textContent = count ? '' : '当前范围没有采样记录';
-    $('dataUpdated').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', {hour12: false})}`;
-  } catch (error) {
-    if (request !== dataRequestId) return;
-    $('dataStatus').textContent = `查询失败：${error.message}`;
+    if (dataActiveRange !== 'custom') setDataRange(dataActiveRange);
+    syncDataCards();
+    const keys = selectedDataKeys();
+    if (!keys.length) {
+      dataLastResponse = null;
+      renderDataCharts(null);
+      $('dataTable').innerHTML = '';
+      $('dataStatus').textContent = '未选择测点';
+      return;
+    }
+    const {from, to} = dataQueryRange();
+    const query = new URLSearchParams({from: from.toISOString(), to: to.toISOString(), series: keys.join(',')});
+    query.set('source', DATA_SOURCE);
+    $('dataStatus').textContent = '正在查询数据库…';
+    try {
+      const result = await api('/series?' + query, undefined, {
+        signal: controller.signal,
+        timeout: 120000,
+        timeoutMessage: '历史数据查询超时，请缩小时间范围或减少测点后重试。'
+      });
+      if (request !== dataRequestId) return;
+      dataLastResponse = result;
+      renderDataCharts(result);
+      renderDataTable(result);
+      const count = result.series.reduce((sum, item) => sum + item.points.length, 0);
+      $('dataStatus').textContent = count ? '' : '当前范围没有采样记录';
+      $('dataUpdated').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', {hour12: false})}`;
+    } catch (error) {
+      if (request !== dataRequestId || error.name === 'AbortError') return;
+      dataLastResponse = null;
+      $('dataStatus').textContent = `查询失败：${error.message}`;
+    }
+  } finally {
+    if (dataAbortController === controller) dataAbortController = null;
   }
 }
 
@@ -2204,37 +2252,70 @@ $('dataLive').addEventListener('change', () => {
   dataLiveTimer = null;
   if ($('dataLive').checked) {
     dataLiveTimer = setInterval(() => {
-      if (!$('data').hidden) refreshData();
+      if (!$('data').hidden && !dataExporting) refreshData();
     }, 5000);
   }
 });
+
+function formatSampleInterval(ms) {
+  const value = Number(ms);
+  if (!Number.isFinite(value) || value <= 0) return '未知';
+  return value >= 1000 ? `${Number((value / 1000).toFixed(1))} 秒` : `${value} 毫秒`;
+}
+
+function startRawExportDownload(url) {
+  if (!rawExportFrame || !rawExportFrame.isConnected) {
+    rawExportFrame = document.createElement('iframe');
+    rawExportFrame.name = 'playgroundRawExport';
+    rawExportFrame.tabIndex = -1;
+    rawExportFrame.setAttribute('aria-hidden', 'true');
+    rawExportFrame.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden;';
+    document.body.appendChild(rawExportFrame);
+  }
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.target = rawExportFrame.name;
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 $('dataExport').onclick = guarded(async () => {
   if (!can('download')) throw Error('访客仅可查看数据，不能导出或下载数据。');
-  await refreshData();
-  if (!dataLastResponse) return;
-  const rows = [];
-  for (const item of dataLastResponse.series) {
-    for (const point of item.points) {
-      rows.push({
-        timestamp: new Date(point.t).toISOString(),
-        series: item.label,
-        key: item.key,
-        value: point.v == null ? '' : point.v,
-        unit: item.unit,
-        quality: point.q || '',
-        source: dataLastResponse.source || '',
-      });
+  if (dataExporting) return;
+  if (!dataCatalog) await loadDataCatalog();
+  const keys = selectedDataKeys();
+  if (!keys.length) throw Error('请先选择至少一个测点。');
+  const {from, to} = dataQueryRange();
+  const query = new URLSearchParams({
+    from: from.toISOString(),
+    to: to.toISOString(),
+    series: keys.join(','),
+    source: DATA_SOURCE
+  });
+  const button = $('dataExport');
+  dataExporting = true;
+  button.disabled = true;
+  button.textContent = '正在准备…';
+  $('dataStatus').textContent = '正在检查原始导出范围…';
+  try {
+    let meta;
+    try {
+      meta = await api('/export/meta?' + query);
+    } catch (error) {
+      $('dataStatus').textContent = `导出失败：${error.message}`;
+      throw error;
     }
+    startRawExportDownload(window.playgroundAppUrl('api/export?' + query));
+    const rows = Math.max(0, Number(meta.estimated_rows) || 0).toLocaleString('zh-CN');
+    $('dataStatus').textContent = `已开始下载原始采样 CSV：${meta.series} 个测点，采样间隔约 ${formatSampleInterval(meta.interval_ms)}，预计约 ${rows} 条记录。`;
+    notice('已开始下载原始采样 CSV，请在浏览器下载栏查看进度');
+  } finally {
+    dataExporting = false;
+    button.textContent = '导出原始 CSV';
+    button.disabled = !can('download');
   }
-  const columns = ['timestamp', 'series', 'key', 'value', 'unit', 'quality', 'source'];
-  const csv = [columns.join(',')].concat(rows.map(row =>
-    columns.map(column => `"${String(row[column] ?? '').replaceAll('"', '""')}"`).join(',')
-  )).join('\n');
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'}));
-  link.download = `runtime-data-${new Date().toISOString().slice(0, 19).replaceAll(':', '-')}.csv`;
-  link.click();
-  URL.revokeObjectURL(link.href);
 });
 
 window.addEventListener('resize', () => {

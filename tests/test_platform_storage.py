@@ -1,14 +1,21 @@
 from copy import deepcopy
+import csv
+from http.server import ThreadingHTTPServer
+import io
+import json
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 from sensor_platform.platform_storage import PlatformStorage
 from sensor_platform.device_registry import DeviceRegistry
 from sensor_platform.platform_config import load_settings
-from sensor_platform.platform_service import Runtime
+from sensor_platform.platform_service import Runtime, handler_for
 from sensor_platform.room_environment import RoomEnvironment
 
 
@@ -35,6 +42,127 @@ class PlatformStorageTests(unittest.TestCase):
 
     def reading(self, value=23.7):
         return SimpleNamespace(point=self.point(), value=value, quality="ok", read_at=datetime.now(timezone.utc))
+
+    def test_history_reads_do_not_wait_for_writer_lock(self):
+        now = datetime.now(timezone.utc)
+        self.storage.ensure_segment("manual", "Manual", "builtin-1", {}, config_hash="cfg", device_hash="dev")
+        self.storage.append_cycle(now, [self.reading(23.7)])
+        started, release = threading.Event(), threading.Event()
+        def hold_writer_lock():
+            with self.storage.lock:
+                started.set()
+                release.wait(2)
+        holder = threading.Thread(target=hold_writer_lock)
+        holder.start()
+        self.assertTrue(started.wait(2))
+        result = {}
+        def read_history():
+            result["segments"] = self.storage.segment_ids()
+            result["series"] = self.storage.series(
+                ["sensor:DEV_20:temperature:DEV_20"],
+                int((now - timedelta(seconds=1)).timestamp() * 1000),
+                int((now + timedelta(seconds=1)).timestamp() * 1000),
+                source="simulated",
+            )
+        reader = threading.Thread(target=read_history)
+        try:
+            reader.start()
+            reader.join(0.5)
+            self.assertFalse(reader.is_alive(), "history reads must not wait for the writer lock")
+        finally:
+            release.set()
+            holder.join(2)
+            reader.join(2)
+        self.assertEqual(len(result["segments"]), 1)
+        self.assertEqual(result["series"][0]["points"][0]["v"], 23.7)
+
+    def test_streaming_csv_export_endpoint(self):
+        now = datetime.now(timezone.utc)
+        self.storage.append_cycle(now, [self.reading(23.7)])
+        runtime = Runtime.__new__(Runtime)
+        runtime.storage = self.storage
+        runtime.registry = DeviceRegistry()
+        runtime.cfg = {"sampling_interval": 5}
+        key = "sensor:DEV_20:temperature:DEV_20"
+        params = {"series": key, "from": (now - timedelta(seconds=1)).isoformat(),
+                  "to": (now + timedelta(seconds=1)).isoformat(), "source": "simulated"}
+        query = {name: [value] for name, value in params.items()}
+        self.assertEqual(list(runtime.iter_series(runtime.series_spec(query))), runtime.series(query)["series"])
+        token = "test-export-token-0123456789"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(runtime, token))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/export?{urlencode(params)}"
+            with urlopen(Request(url, headers={"Authorization": "Bearer " + token}), timeout=5) as response:
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.headers["Content-Type"].startswith("text/csv"))
+                self.assertIn("runtime-raw-", response.headers["Content-Disposition"])
+                rows = list(csv.reader(io.StringIO(response.read().decode("utf-8-sig"))))
+            meta_url = f"http://127.0.0.1:{server.server_address[1]}/export/meta?{urlencode(params)}"
+            with urlopen(Request(meta_url, headers={"Authorization": "Bearer " + token}), timeout=5) as response:
+                meta = json.loads(response.read())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+        self.assertEqual(rows[0], ["timestamp", "series", "key", "value", "unit", "quality", "source"])
+        self.assertEqual(rows[1][2], key)
+        self.assertAlmostEqual(float(rows[1][3]), 23.7)
+        self.assertEqual(rows[1][6], "simulated")
+        self.assertTrue(meta["raw"])
+        self.assertEqual((meta["series"], meta["interval_ms"]), (1, 5000))
+        self.assertGreaterEqual(meta["estimated_rows"], 1)
+
+    def test_raw_export_keeps_every_sample_without_chart_aggregation(self):
+        start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        count = 5005
+        records = [
+            ((start + timedelta(seconds=30 * index)).isoformat(),
+             int((start + timedelta(seconds=30 * index)).timestamp() * 1000),
+             "DEV_20", "room", "room", 20, 1, "temperature", "DEV_20",
+             float(index), "C", "ok", "simulated", None)
+            for index in range(count)
+        ]
+        with self.storage.lock:
+            self.storage.conn.executemany(
+                """INSERT INTO samples
+                   (timestamp, ts_ms, sensor_id, sensor_name, location, slave_id, channel,
+                    measurement, column_name, value, unit, quality, simulation_mode, segment_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                records,
+            )
+            self.storage.conn.commit()
+        runtime = Runtime.__new__(Runtime)
+        runtime.storage = self.storage
+        runtime.registry = DeviceRegistry()
+        runtime.cfg = {"sampling_interval": 30}
+        key = "sensor:DEV_20:temperature:DEV_20"
+        params = {"series": key, "from": (start - timedelta(seconds=1)).isoformat(),
+                  "to": (start + timedelta(seconds=30 * (count - 1) + 1)).isoformat(), "source": "simulated"}
+        query = {name: [value] for name, value in params.items()}
+        chart = runtime.series(query)
+        self.assertGreater(chart["bucket_ms"], 0)
+        self.assertLess(len(chart["series"][0]["points"]), count)
+        raw_spec = runtime.series_spec(query, raw=True)
+        self.assertEqual(raw_spec["bucket_ms"], 0)
+        token = "test-raw-export-token-0123456789"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(runtime, token))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/export?{urlencode(params)}"
+            with urlopen(Request(url, headers={"Authorization": "Bearer " + token}), timeout=15) as response:
+                self.assertEqual(response.status, 200)
+                rows = list(csv.reader(io.StringIO(response.read().decode("utf-8-sig"))))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+        self.assertEqual(len(rows) - 1, count)
+        self.assertEqual(rows[1][0], "2026-12-01T00:00:00.000Z")
+        self.assertEqual([float(row[3]) for row in (rows[1], rows[-1])], [0.0, float(count - 1)])
+        self.assertEqual(rows[-1][0], "2026-12-02T17:42:00.000Z")
 
     def test_same_control_segment_is_reused_after_restart(self):
         first = self.storage.ensure_segment(

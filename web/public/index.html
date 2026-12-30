@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sensor Playground · 闭环实验室</title>
-    <link rel="stylesheet" href="./style.css?v=guest-readonly">
+    <link rel="stylesheet" href="./style.css?v=raw-export">
     <link rel="stylesheet" href="./digital-twin.css?v=20261203-categories">
   </head>
   <body>
@@ -569,8 +569,9 @@
                 <input id="dataLive" type="checkbox">
                 实时刷新
               </label>
-              <button id="dataExport" type="button" class="secondary" data-requires="download">导出 CSV</button>
+              <button id="dataExport" type="button" class="secondary" data-requires="download">导出原始 CSV</button>
             </div>
+            <p class="muted data-export-hint">“导出原始 CSV”按各测点实际采样频率导出当前范围的全部原始记录，不做图表降采样平均；文件较大时由浏览器直接下载，请在下载栏查看进度。</p>
 
             <details class="data-advanced">
               <summary>高级筛选</summary>
@@ -721,7 +722,7 @@
     <script src="./bootstrap.js?v=20261119-users1"></script>
     <script src="./urls.js?v=20261119-users1"></script>
     <script src="./vendor/echarts.min.js"></script>
-    <script src="./app.js?v=20261227-guest"></script>
+    <script src="./app.js?v=20261230-raw-export"></script>
     <script src="./digital-twin.bundle.js?v=point-focus" defer></script>
   </body>
 </html>

@@ -28,6 +28,8 @@ test('Guest can read viewed data, but never control, deploy, download, or read p
   for(const route of controlRoutes)assert.deepEqual(authorizeRoute('POST',route,'guest'),{known:true,allowed:false,permission:'control',message:'访客仅可查看数据，不能操作空调或修改控制设置'});
   for(const route of deployRoutes)assert.deepEqual(authorizeRoute('POST',route,'guest'),{known:true,allowed:false,permission:'deploy',message:'访客仅可查看数据，不能保存、部署或读取控制策略'});
   assert.deepEqual(authorizeRoute('GET','/download','guest'),{known:true,allowed:false,permission:'download',message:'访客仅可查看数据，不能导出或下载数据'});
+  assert.deepEqual(authorizeRoute('GET','/export','guest'),{known:true,allowed:false,permission:'download',message:'访客仅可查看数据，不能导出或下载数据'});
+  assert.deepEqual(authorizeRoute('GET','/export/meta','guest'),{known:true,allowed:false,permission:'download',message:'访客仅可查看数据，不能导出或下载数据'});
   assert.deepEqual(authorizeRoute('GET','/policies/source','guest'),{known:true,allowed:false,permission:'deploy',message:'访客仅可查看数据，不能保存、部署或读取控制策略'});
   assert.equal(authorizeRoute('POST','/status','guest').known,false);
   assert.equal(authorizeRoute('GET','/manual','guest').known,false);
@@ -40,6 +42,8 @@ test('Operators and administrators retain every control, deployment, and downloa
     for(const route of readRoutes)assert.equal(authorizeRoute('GET',route,role).allowed,true);
     for(const route of [...controlRoutes,...deployRoutes])assert.equal(authorizeRoute('POST',route,role).allowed,true);
     assert.equal(authorizeRoute('GET','/download',role).allowed,true);
+    assert.equal(authorizeRoute('GET','/export',role).allowed,true);
+    assert.equal(authorizeRoute('GET','/export/meta',role).allowed,true);
     assert.equal(authorizeRoute('GET','/policies/source',role).allowed,true);
     assert.equal(authorizeRoute('GET','/unknown',role).known,false);
     assert.equal(authorizeRoute('POST','/unknown',role).known,false);

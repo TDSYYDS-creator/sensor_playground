@@ -3,6 +3,7 @@
 One database file holds the whole timeline. Process restarts append to the
 same tables; only control-mode/policy changes create a new control segment.
 """
+from contextlib import contextmanager
 import csv
 import hashlib
 import io
@@ -134,6 +135,18 @@ class PlatformStorage:
         self.conn.commit()
         self._segment_id = None
 
+    @contextmanager
+    def _read_conn(self):
+        """Short-lived read-only connection so WAL history queries never hold the writer lock."""
+        conn = sqlite3.connect(f"{self.db_path.as_uri()}?mode=ro", uri=True, timeout=5)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA busy_timeout=5000")
+            yield conn
+        finally:
+            conn.close()
+
     def _migrate(self):
         """Add millisecond timestamps and indexes to pre-existing databases."""
         for table in ("samples", "server_samples", "energy_samples"):
@@ -163,8 +176,8 @@ class PlatformStorage:
         return utcnow().isoformat()
 
     def segment(self, segment_id):
-        with self.lock:
-            row = self.conn.execute(
+        with self._read_conn() as conn:
+            row = conn.execute(
                 "SELECT * FROM control_segments WHERE segment_id=?", (segment_id,)
             ).fetchone()
         return dict(row) if row else None
@@ -222,15 +235,15 @@ class PlatformStorage:
         return self.segment(self._segment_id) if self._segment_id else None
 
     def segment_ids(self):
-        with self.lock:
-            rows = self.conn.execute(
+        with self._read_conn() as conn:
+            rows = conn.execute(
                 "SELECT segment_id FROM control_segments ORDER BY started_at DESC, rowid DESC"
             ).fetchall()
         return [row["segment_id"] for row in rows]
 
     def segments(self):
-        with self.lock:
-            rows = self.conn.execute(
+        with self._read_conn() as conn:
+            rows = conn.execute(
                 "SELECT * FROM control_segments ORDER BY started_at DESC, rowid DESC"
             ).fetchall()
         return [dict(row) for row in rows]
@@ -381,8 +394,8 @@ class PlatformStorage:
         if limit:
             sql += " LIMIT ?"
             params.append(int(limit))
-        with self.lock:
-            rows = [dict(r) for r in self.conn.execute(sql, params).fetchall()]
+        with self._read_conn() as conn:
+            rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
         rows.reverse()
         result = []
         for r in rows:
@@ -413,8 +426,8 @@ class PlatformStorage:
         if limit:
             sql += " LIMIT ?"
             params.append(int(limit))
-        with self.lock:
-            rows = self.conn.execute(sql, params).fetchall()
+        with self._read_conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
         result = [json.loads(r["payload_json"]) for r in rows]
         result.reverse()
         return result
@@ -429,8 +442,8 @@ class PlatformStorage:
         if limit:
             sql += " LIMIT ?"
             params.append(int(limit))
-        with self.lock:
-            rows = self.conn.execute(sql, params).fetchall()
+        with self._read_conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
         result = [{
             "timestamp": r["timestamp"],
             "event": r["event"],
@@ -481,8 +494,8 @@ class PlatformStorage:
         return rows[-limit:] if limit else rows
 
     def latest_server_sample(self):
-        with self.lock:
-            row = self.conn.execute(
+        with self._read_conn() as conn:
+            row = conn.execute(
                 "SELECT payload_json FROM server_samples ORDER BY id DESC LIMIT 1"
             ).fetchone()
         return json.loads(row["payload_json"]) if row else None
@@ -492,8 +505,8 @@ class PlatformStorage:
         if source:
             where = "WHERE (CASE WHEN json_extract(payload_json,'$.quality')='simulated' THEN 'simulated' ELSE 'hardware' END)=?"
             params.append(source)
-        with self.lock:
-            rows = self.conn.execute(
+        with self._read_conn() as conn:
+            rows = conn.execute(
                 f"SELECT payload_json FROM server_samples {where} ORDER BY id DESC LIMIT ?",
                 (*params,int(limit)),
             ).fetchall()
@@ -502,8 +515,8 @@ class PlatformStorage:
         return result
 
     def energy_history(self, limit=300):
-        with self.lock:
-            rows = self.conn.execute(
+        with self._read_conn() as conn:
+            rows = conn.execute(
                 "SELECT payload_json FROM energy_samples ORDER BY id DESC LIMIT ?", (int(limit),)
             ).fetchall()
         result = [json.loads(r["payload_json"]) for r in rows]
@@ -513,8 +526,8 @@ class PlatformStorage:
     # ------------------------------------------------------------------ chart series
     def history_source(self, segment_id=None):
         if segment_id:
-            with self.lock:
-                row = self.conn.execute(
+            with self._read_conn() as conn:
+                row = conn.execute(
                     "SELECT simulation_mode FROM samples WHERE segment_id=? LIMIT 1", (segment_id,),
                 ).fetchone()
             if row and row["simulation_mode"] in ("hardware","simulated"):
@@ -532,8 +545,8 @@ class PlatformStorage:
             clauses.append("simulation_mode=?")
             params.append(source)
         where = " AND ".join(clauses)
-        with self.lock:
-            rows = self.conn.execute(
+        with self._read_conn() as conn:
+            rows = conn.execute(
                 f"SELECT ts_ms FROM samples WHERE {where} GROUP BY ts_ms ORDER BY ts_ms DESC LIMIT ?",
                 (*params, int(limit)),
             ).fetchall()
@@ -545,8 +558,8 @@ class PlatformStorage:
         return deltas[len(deltas) // 2]
 
     def recorded_sensor_points(self, segment_id):
-        with self.lock:
-            rows = self.conn.execute(
+        with self._read_conn() as conn:
+            rows = conn.execute(
                 """SELECT DISTINCT sensor_id, sensor_name, slave_id, channel, measurement,
                                    column_name AS column, unit
                    FROM samples WHERE segment_id=? ORDER BY sensor_id, measurement, column""",
@@ -554,8 +567,7 @@ class PlatformStorage:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def sensor_series(self, sensor_id, measurement, column, from_ms, to_ms, bucket_ms=None,
-                      segment_id=None, binding=None, source=None):
+    def _sensor_query(self, sensor_id, measurement, column, from_ms, to_ms, segment_id=None, binding=None, source=None):
         clauses = ["sensor_id=?", "measurement=?", "column_name=?", "ts_ms>=?", "ts_ms<=?"]
         params = [sensor_id, measurement, column, from_ms, to_ms]
         if segment_id:
@@ -566,11 +578,31 @@ class PlatformStorage:
             params.extend(binding)
         clauses.append("simulation_mode=?")
         params.append(source or self.history_source(segment_id))
-        where = " AND ".join(clauses)
-        with self.lock:
+        return " AND ".join(clauses), params
+
+    def iter_sensor_points(self, sensor_id, measurement, column, from_ms, to_ms,
+                           segment_id=None, binding=None, source=None, batch_size=2000):
+        where, params = self._sensor_query(sensor_id, measurement, column, from_ms, to_ms,
+                                           segment_id, binding, source)
+        with self._read_conn() as conn:
+            cursor = conn.execute(
+                f"SELECT ts_ms, value, quality FROM samples WHERE {where} ORDER BY ts_ms", params,
+            )
+            while True:
+                rows = cursor.fetchmany(batch_size)
+                if not rows:
+                    break
+                for row in rows:
+                    yield {"t": row["ts_ms"], "v": row["value"], "q": row["quality"] or "ok"}
+
+    def sensor_series(self, sensor_id, measurement, column, from_ms, to_ms, bucket_ms=None,
+                      segment_id=None, binding=None, source=None):
+        where, params = self._sensor_query(sensor_id, measurement, column, from_ms, to_ms,
+                                           segment_id, binding, source)
+        with self._read_conn() as conn:
             if bucket_ms and bucket_ms > 0:
                 bucket = int(bucket_ms)
-                rows = self.conn.execute(
+                rows = conn.execute(
                     f"""SELECT (ts_ms / ?) * ? AS t, AVG(value) AS v,
                                SUM(CASE WHEN quality='ok' THEN 1 ELSE 0 END) AS ok_count,
                                COUNT(*) AS n
@@ -583,7 +615,7 @@ class PlatformStorage:
                      "q": "ok" if row["ok_count"] == row["n"] else "partial"}
                     for row in rows
                 ]
-            rows = self.conn.execute(
+            rows = conn.execute(
                 f"SELECT ts_ms, value, quality FROM samples WHERE {where} ORDER BY ts_ms DESC LIMIT 5000",
                 params,
             ).fetchall()
@@ -611,58 +643,73 @@ class PlatformStorage:
             values = selected
         return values[0] if len(values) == 1 else values
 
-    def _json_series(self, table, path, from_ms, to_ms, bucket_ms=None, segment_id=None, source=None):
+    @staticmethod
+    def _json_path_mode(path):
+        mode = "first"
+        prefix, separator, rest = path.partition(":")
+        if separator and prefix in ("avg", "sum", "max", "min", "first"):
+            return prefix, rest
+        return mode, path
+
+    def _json_metric(self, payload, table, source, path, mode):
+        if not isinstance(payload, dict):
+            return None
+        if source and ("simulated" if payload.get("quality") == "simulated" else "hardware") != source:
+            return None
+        query_path = path
+        if table == "energy_samples" and source == "hardware" and path == "loads.reserve_power_w":
+            query_path = "loads.other_it_power_w"
+        raw = self._json_path(payload, query_path)
+        if raw is None and table == "energy_samples" and source == "hardware" and query_path == "loads.other_it_power_w":
+            raw = self._json_path(payload, "loads.reserve_power_w")
+        if raw is None:
+            return None
+        candidates = raw if isinstance(raw, list) else [raw]
+        numbers = [
+            float(item) for item in candidates
+            if not isinstance(item, bool) and isinstance(item, (int, float))
+        ]
+        if not numbers:
+            return None
+        if mode == "avg":
+            value = sum(numbers) / len(numbers)
+        elif mode == "sum":
+            value = sum(numbers)
+        elif mode == "max":
+            value = max(numbers)
+        elif mode == "min":
+            value = min(numbers)
+        else:
+            value = numbers[0]
+        return value, payload.get("quality") or "ok"
+
+    def iter_json_points(self, table, path, from_ms, to_ms, segment_id=None, source=None, batch_size=2000):
+        mode, path = self._json_path_mode(path)
         clauses = ["ts_ms>=?", "ts_ms<=?"]
         params = [from_ms, to_ms]
         if segment_id:
             clauses.append("segment_id=?")
             params.append(segment_id)
         where = " AND ".join(clauses)
-        with self.lock:
-            rows = self.conn.execute(
-                f"SELECT ts_ms, payload_json FROM {table} WHERE {where} ORDER BY ts_ms",
-                params,
-            ).fetchall()
-        mode = "first"
-        prefix, separator, rest = path.partition(":")
-        if separator and prefix in ("avg", "sum", "max", "min", "first"):
-            mode, path = prefix, rest
-        if table == "energy_samples" and source == "hardware" and path == "loads.reserve_power_w":
-            path = "loads.other_it_power_w"
-        points = []
-        for row in rows:
-            try:
-                payload = json.loads(row["payload_json"])
-            except (TypeError, ValueError):
-                continue
-            if not isinstance(payload,dict):
-                continue
-            if source and ("simulated" if payload.get("quality")=="simulated" else "hardware") != source:
-                continue
-            raw = self._json_path(payload, path)
-            if raw is None and table == "energy_samples" and source == "hardware" and path == "loads.other_it_power_w":
-                raw = self._json_path(payload, "loads.reserve_power_w")
-            if raw is None:
-                continue
-            candidates = raw if isinstance(raw, list) else [raw]
-            numbers = [
-                float(item) for item in candidates
-                if not isinstance(item, bool) and isinstance(item, (int, float))
-            ]
-            if not numbers:
-                continue
-            if mode == "avg":
-                value = sum(numbers) / len(numbers)
-            elif mode == "sum":
-                value = sum(numbers)
-            elif mode == "max":
-                value = max(numbers)
-            elif mode == "min":
-                value = min(numbers)
-            else:
-                value = numbers[0]
-            quality = payload.get("quality") if isinstance(payload, dict) else None
-            points.append({"t": row["ts_ms"], "v": value, "q": quality or "ok"})
+        with self._read_conn() as conn:
+            cursor = conn.execute(
+                f"SELECT ts_ms, payload_json FROM {table} WHERE {where} ORDER BY ts_ms", params,
+            )
+            while True:
+                rows = cursor.fetchmany(batch_size)
+                if not rows:
+                    break
+                for row in rows:
+                    try:
+                        payload = json.loads(row["payload_json"])
+                    except (TypeError, ValueError):
+                        continue
+                    extracted = self._json_metric(payload, table, source, path, mode)
+                    if extracted is not None:
+                        yield {"t": row["ts_ms"], "v": extracted[0], "q": extracted[1]}
+
+    def _json_series(self, table, path, from_ms, to_ms, bucket_ms=None, segment_id=None, source=None):
+        points = list(self.iter_json_points(table, path, from_ms, to_ms, segment_id, source))
         if not bucket_ms or bucket_ms <= 0 or not points:
             return points[-5000:]
         bucket = int(bucket_ms)
@@ -698,12 +745,12 @@ class PlatformStorage:
             )
         """
         rows = []
-        with self.lock:
+        with self._read_conn() as conn:
             for table, payload_column, predicate in (
                 ("actions", "payload_json", action_filter), ("events", "details_json", event_filter)
             ):
                 base = f"SELECT timestamp, {payload_column} AS payload FROM {table} WHERE {predicate}"
-                prior = self.conn.execute(
+                prior = conn.execute(
                     f"{base} AND timestamp < ? ORDER BY timestamp DESC LIMIT 1", (source, start),
                 ).fetchone()
                 filters = " AND timestamp >= ? AND timestamp <= ?"
@@ -711,7 +758,7 @@ class PlatformStorage:
                 if segment_id:
                     filters += " AND segment_id = ?"
                     args.append(segment_id)
-                recent = self.conn.execute(base + filters + " ORDER BY timestamp", args).fetchall()
+                recent = conn.execute(base + filters + " ORDER BY timestamp", args).fetchall()
                 rows.extend((table, row) for row in ([prior] if prior else []) + recent)
 
         records = []
@@ -778,6 +825,27 @@ class PlatformStorage:
                 points = []
             result.append({"key": key, "points": points})
         return result
+
+    def iter_series(self, key, from_ms, to_ms, segment_id=None, bindings=None, source=None):
+        """Yield every stored sampling point for one key (no LIMIT and no downsampling)."""
+        source=source or self.history_source(segment_id)
+        parts = key.split(":", 3)
+        if key == "control:setpoint":
+            yield from self.setpoint_series(from_ms, to_ms, segment_id, source)
+        elif parts[0] == "sensor" and len(parts) == 4:
+            _, sensor_id, measurement, column = parts
+            yield from self.iter_sensor_points(
+                sensor_id, measurement, column, from_ms, to_ms, segment_id,
+                binding=(bindings or {}).get(key), source=source,
+            )
+        elif parts[0] == "energy" and len(parts) >= 2:
+            yield from self.iter_json_points(
+                "energy_samples", ":".join(parts[1:]), from_ms, to_ms, segment_id, source
+            )
+        elif parts[0] == "server" and len(parts) >= 2:
+            yield from self.iter_json_points(
+                "server_samples", ":".join(parts[1:]), from_ms, to_ms, segment_id, source
+            )
 
     # ------------------------------------------------------------------ exports
     def history_rows(self, name, segment_id=None, query=None, limit=300):
